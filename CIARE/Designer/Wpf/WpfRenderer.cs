@@ -7,10 +7,12 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Xml.Linq;
+using System.Windows.Documents;
+using MaterialDesignThemes.Wpf;
 
 namespace CIARE.Designer.Wpf;
 
-// Construct only built-in controls. Project code, markup extensions, and resource providers are never executed.
+// Construct catalogued controls from CIARE's dependencies; never load project code or execute project XAML.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed class WpfRenderer
 {
@@ -24,11 +26,13 @@ internal sealed class WpfRenderer
         foreach (var ancestor in selected?.AncestorsAndSelf() ?? Enumerable.Empty<XElement>())
             if (Views.TryGetValue(ancestor, out var item))
             {
+                if (designMode) item.Visibility = Visibility.Visible;
                 if (item is TabItem tab) tab.IsSelected = true;
                 if (designMode && item is Expander expander && ancestor != selected) expander.IsExpanded = true;
             }
         root.Width = Math.Clamp(WpfDocument.Number(document.Root, "Width", 800), 100, 2000);
         root.Height = Math.Clamp(WpfDocument.Number(document.Root, "Height", 450), 100, 1500);
+        if (designMode) root.Visibility = Visibility.Visible;
         if (root is Border border && border.Background == null) border.Background = Brushes.White;
         root.Measure(new Size(root.Width, root.Height)); root.Arrange(new Rect(0, 0, root.Width, root.Height)); root.UpdateLayout();
         foreach (var pair in Views)
@@ -116,8 +120,8 @@ internal sealed class WpfRenderer
             }
             catch (Exception error) when (error is ArgumentException or FormatException or OverflowException) { Approximations++; }
         }
-        // Invisible/disabled elements remain selectable in Design view.
-        if (designMode) { view.Visibility = Visibility.Visible; view.IsEnabled = true; }
+        // Hidden controls can be revealed from the outline without overlaying their visible siblings.
+        if (designMode) view.IsEnabled = true;
         if (view is Grid grid)
         {
             foreach (var row in element.Element(WpfDocument.Presentation + "Grid.RowDefinitions")?.Elements() ?? Enumerable.Empty<XElement>())
@@ -125,12 +129,42 @@ internal sealed class WpfRenderer
             foreach (var col in element.Element(WpfDocument.Presentation + "Grid.ColumnDefinitions")?.Elements() ?? Enumerable.Empty<XElement>())
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLengthValue((string)col.Attribute("Width")) });
         }
-        if (type != null || root)
+        if (view is RichTextBox richText)
+        {
+            var source = element.Element(WpfDocument.Presentation + "FlowDocument") ??
+                WpfDocument.PropertyElement(element, "Document")?.Element(WpfDocument.Presentation + "FlowDocument");
+            if (source != null)
+            {
+                richText.Document.Blocks.Clear();
+                foreach (var paragraph in source.Descendants(WpfDocument.Presentation + "Paragraph"))
+                {
+                    var paragraphText = string.Concat(paragraph.DescendantNodes().Select(n => n switch
+                    {
+                        XElement run when run.Name == WpfDocument.Presentation + "Run" => (string)run.Attribute("Text"),
+                        XElement line when line.Name == WpfDocument.Presentation + "LineBreak" => "\n",
+                        XText literal when !string.IsNullOrWhiteSpace(literal.Value) => literal.Value,
+                        _ => ""
+                    }));
+                    richText.Document.Blocks.Add(new Paragraph(new Run(paragraphText)));
+                }
+            }
+        }
+        else
+        {
+            // Preserve visible children even when their custom container has no native preview.
+            StackPanel fallback = null;
+            if (type == null && view is Border placeholder && WpfDocument.Children(element).Any())
+            {
+                fallback = new StackPanel();
+                placeholder.Child = fallback;
+            }
             foreach (var child in WpfDocument.Children(element))
             {
                 var content = BuildElement(child, false, designMode);
+                if (fallback != null) { fallback.Children.Add(content); continue; }
                 switch (view)
                 {
+                    case PopupBox popup: popup.PopupContent = content; break;
                     case Panel panel: panel.Children.Add(content); break;
                     case ItemsControl items: items.Items.Add(content); break;
                     case Decorator decorator when decorator.Child == null: decorator.Child = content; break;
@@ -138,6 +172,7 @@ internal sealed class WpfRenderer
                     default: Approximations++; break;
                 }
             }
+        }
         if (view is TextBlock text && element.Attribute("Text") == null && !element.HasElements) text.Text = element.Value;
         if (view is ContentControl c && c.Content == null && !element.HasElements && !string.IsNullOrWhiteSpace(element.Value)) c.Content = element.Value;
         if (view is Image image && image.Source == null)

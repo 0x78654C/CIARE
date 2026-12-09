@@ -2,15 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Xml.Linq;
+using MaterialDesignThemes.Wpf;
 
 namespace CIARE.Designer.Wpf;
 
-internal sealed record WpfControlSpec(string Kind, string Category, Type Type, double Width, double Height, string Content = "");
+internal sealed record WpfControlSpec(string Kind, string Category, Type Type, double Width, double Height, string Content = "", XNamespace Namespace = null);
 internal sealed record WpfPropertySpec(string Name, string Category, Type Type, object Default);
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -24,6 +26,7 @@ internal static class WpfCatalog
         new("TextBlock", "Common Controls", typeof(TextBlock), 160, 28, "Text"),
         new("Label", "Common Controls", typeof(Label), 120, 30, "Label"),
         new("TextBox", "Common Controls", typeof(TextBox), 180, 30),
+        new("RichTextBox", "Common Controls", typeof(RichTextBox), 220, 130),
         new("PasswordBox", "Common Controls", typeof(PasswordBox), 180, 30),
         new("CheckBox", "Common Controls", typeof(CheckBox), 160, 28, "CheckBox"),
         new("RadioButton", "Common Controls", typeof(RadioButton), 160, 28, "RadioButton"),
@@ -54,16 +57,38 @@ internal static class WpfCatalog
         new("TabItem", "Items", typeof(TabItem), double.NaN, double.NaN, "Tab"),
         new("ComboBoxItem", "Items", typeof(ComboBoxItem), double.NaN, double.NaN, "Item"),
         new("ListBoxItem", "Items", typeof(ListBoxItem), double.NaN, double.NaN, "Item"),
+        new("ListViewItem", "Items", typeof(ListViewItem), double.NaN, double.NaN, "Item"),
         new("TreeViewItem", "Items", typeof(TreeViewItem), double.NaN, double.NaN, "Item")
     };
-    internal static Type TypeFor(XElement element) => element.Name.Namespace != WpfDocument.Presentation ? null : element.Name.LocalName switch
+    internal static readonly XNamespace Material = "http://materialdesigninxaml.net/winfx/xaml/themes";
+    internal static readonly WpfControlSpec[] MaterialControls =
+    {
+        new("PackIcon", "Material Design", typeof(PackIcon), 24, 24, Namespace: Material),
+        new("PopupBox", "Material Design", typeof(PopupBox), 40, 36, Namespace: Material)
+    };
+    internal static bool ProjectReferencesMaterial(string projectPath)
+    {
+        if (!File.Exists(projectPath)) return false;
+        try
+        {
+            return XDocument.Load(projectPath).Descendants().Any(e =>
+                e.Name.LocalName == "PackageReference" && string.Equals((string)e.Attribute("Include"), "MaterialDesignThemes", StringComparison.OrdinalIgnoreCase) ||
+                e.Name.LocalName == "Reference" && string.Equals(((string)e.Attribute("Include"))?.Split(',')[0].Trim(), "MaterialDesignThemes.Wpf", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (System.Xml.XmlException) { return false; }
+    }
+    internal static Type TypeFor(XElement element) => element.Name.Namespace == Material
+        ? MaterialControls.FirstOrDefault(c => c.Kind == element.Name.LocalName)?.Type
+        : element.Name.Namespace != WpfDocument.Presentation ? null : element.Name.LocalName switch
     {
         "Window" => typeof(Window), "UserControl" => typeof(UserControl), "Page" => typeof(Page),
         var kind => Controls.FirstOrDefault(s => s.Kind == kind)?.Type
     };
-    internal static bool IsContainer(XElement element) => element?.Name.Namespace == WpfDocument.Presentation && element.Name.LocalName is
-        "Window" or "UserControl" or "Page" or "Grid" or "UniformGrid" or "Canvas" or "StackPanel" or "WrapPanel" or "DockPanel" or "Border" or "GroupBox" or "Expander" or "Viewbox" or "ScrollViewer" or "TabControl" or "TabItem" or "ComboBox" or "ListBox" or "ListView" or "TreeView" or "TreeViewItem";
-    internal static bool SingleContent(XElement e) => e.Name.LocalName is "Window" or "UserControl" or "Page" or "Border" or "Viewbox" or "Expander" or "GroupBox" or "ScrollViewer" or "TabItem";
+    internal static bool IsContainer(XElement element) => element?.Name == Material + "PopupBox" || element?.Name.Namespace == WpfDocument.Presentation && element.Name.LocalName is
+        "Window" or "UserControl" or "Page" or "Grid" or "UniformGrid" or "Canvas" or "StackPanel" or "WrapPanel" or "DockPanel" or "Border" or "GroupBox" or "Expander" or "Viewbox" or "ScrollViewer" or "TabControl" or "TabItem" or "ComboBox" or "ListBox" or "ListView" or "ListViewItem" or "TreeView" or "TreeViewItem";
+    internal static bool SingleContent(XElement e) => e.Name == Material + "PopupBox" || e.Name.LocalName is "Window" or "UserControl" or "Page" or "Border" or "Viewbox" or "Expander" or "GroupBox" or "ScrollViewer" or "TabItem" or "ListViewItem";
     internal static IEnumerable<EventSpec> Events(XElement e) => (TypeFor(e)?.GetEvents() ?? Array.Empty<System.Reflection.EventInfo>())
         .Where(v => !Attribute.IsDefined(v, typeof(ObsoleteAttribute)))
         .Select(v => (Event: v, Args: v.EventHandlerType?.GetMethod("Invoke")?.GetParameters()))
@@ -74,7 +99,7 @@ internal static class WpfCatalog
         : type.FullName.Replace('+', '.');
     internal static string DefaultEvent(XElement e) => e.Name.LocalName switch
     {
-        "TextBox" => "TextChanged", "PasswordBox" => "PasswordChanged", "CheckBox" or "RadioButton" => "Checked",
+        "TextBox" or "RichTextBox" => "TextChanged", "PasswordBox" => "PasswordChanged", "CheckBox" or "RadioButton" => "Checked",
         "ComboBox" or "ListBox" or "ListView" or "TabControl" or "DataGrid" => "SelectionChanged", "TreeView" => "SelectedItemChanged",
         "Slider" => "ValueChanged", "DatePicker" => "SelectedDateChanged", "Calendar" => "SelectedDatesChanged",
         "Button" or "RepeatButton" => "Click", "ToggleButton" => "Checked", "Expander" => "Expanded", "GridSplitter" => "DragCompleted", _ => "Loaded"
@@ -88,6 +113,7 @@ internal static class WpfCatalog
         "Orientation", "LastChildFill", "ItemWidth", "ItemHeight", "Minimum", "Maximum", "Value", "SmallChange", "LargeChange",
         "Rows", "Columns", "FirstColumn", "IsExpanded", "ExpandDirection", "StretchDirection", "Delay", "Interval",
         "ResizeDirection", "ResizeBehavior", "ShowsPreview",
+        "Kind", "PlacementMode", "StaysOpen",
         "IsIndeterminate", "IsEditable", "SelectedIndex", "SelectionMode", "AutoGenerateColumns", "CanUserAddRows", "CanUserDeleteRows", "CanUserSortColumns",
         "HorizontalScrollBarVisibility", "VerticalScrollBarVisibility", "Stretch", "FlowDirection", "WindowStartupLocation", "ResizeMode", "ShowInTaskbar"
     };

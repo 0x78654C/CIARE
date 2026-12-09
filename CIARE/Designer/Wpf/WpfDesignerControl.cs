@@ -26,10 +26,12 @@ internal sealed class WpfDesignerControl : UserControl
     private readonly ToolStripStatusLabel _message = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly ToolStripButton _undo, _redo;
     private bool _refreshing;
+    private bool _materialToolsVisible;
+    private readonly bool _projectReferencesMaterial;
     internal WpfDesignTab Host;
-    internal WpfDesignerControl(MainForm main, string source)
+    internal WpfDesignerControl(MainForm main, string source, bool projectReferencesMaterial)
     {
-        _main = main; Session = new WpfSession(source); Canvas = new WpfCanvas(Session);
+        _main = main; _projectReferencesMaterial = projectReferencesMaterial; Session = new WpfSession(source); Canvas = new WpfCanvas(Session);
         Dock = DockStyle.Fill; Size = new Size(1200, 700); Font = new Font("Segoe UI", 9); Name = "WpfDesignerControl";
         var workspace = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1200, 700), SplitterDistance = 180, Panel1MinSize = 110, Panel2MinSize = 350, FixedPanel = FixedPanel.Panel1 };
         var inspector = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1000, 700), SplitterDistance = 730, Panel1MinSize = 100, Panel2MinSize = 220, FixedPanel = FixedPanel.Panel2 };
@@ -88,13 +90,16 @@ internal sealed class WpfDesignerControl : UserControl
     internal void SetStatus(string text) { _message.Text = text; _message.ToolTipText = text; }
     private void PopulateToolbox()
     {
+        _materialToolsVisible = _projectReferencesMaterial || Session.Document.UsesMaterialDesign;
+        var controls = _materialToolsVisible ? WpfCatalog.Controls.Concat(WpfCatalog.MaterialControls) : WpfCatalog.Controls;
         _toolbox.BeginUpdate(); _toolbox.Nodes.Clear(); _toolbox.Nodes.Add("↖ Pointer");
-        foreach (var group in WpfCatalog.Controls.Where(c => c.Kind.Contains(_toolSearch.Text.Trim(), StringComparison.OrdinalIgnoreCase)).GroupBy(c => c.Category))
+        foreach (var group in controls.Where(c => c.Kind.Contains(_toolSearch.Text.Trim(), StringComparison.OrdinalIgnoreCase)).GroupBy(c => c.Category))
         { var category = _toolbox.Nodes.Add(group.Key); foreach (var item in group) category.Nodes.Add(new TreeNode(item.Kind) { Tag = item.Kind }); category.Expand(); }
         _toolbox.EndUpdate(); Canvas.ToolKind = null;
     }
     private void RefreshDocument()
     {
+        if (_materialToolsVisible != (_projectReferencesMaterial || Session.Document.UsesMaterialDesign)) PopulateToolbox();
         _refreshing = true; _outline.BeginUpdate(); _outline.Nodes.Clear();
         TreeNode Node(XElement e) { var n = new TreeNode((WpfDocument.Name(e) is { Length: > 0 } name ? name + " : " : "") + e.Name.LocalName) { Tag = e }; foreach (var c in WpfDocument.Children(e)) n.Nodes.Add(Node(c)); return n; }
         _outline.Nodes.Add(Node(Session.Document.Root)); _outline.ExpandAll(); _outline.EndUpdate(); _refreshing = false;

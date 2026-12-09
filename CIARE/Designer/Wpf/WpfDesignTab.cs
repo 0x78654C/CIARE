@@ -42,7 +42,8 @@ internal sealed class WpfDesignTab : IDisposable
             _main.EditorTabControl.SelectedTab = Page;
             if (Designer == null)
             {
-                Designer = new WpfDesignerControl(_main, SourceEditor.Text) { Host = this };
+                string project = Utils.Projects.ProjectContext.FindProjectFileForPath(XamlPath, _main.ExplorerTreeFeature._fileExplorerRootPath);
+                Designer = new WpfDesignerControl(_main, SourceEditor.Text, WpfCatalog.ProjectReferencesMaterial(project)) { Host = this };
                 Designer.Session.Changed += DesignChanged; Page.Controls.Add(Designer); Page.Controls.SetChildIndex(Designer, 1);
             }
             else if (Designer.Session.Document.Serialize() != SourceEditor.Text) Designer.Session.Reset(SourceEditor.Text);

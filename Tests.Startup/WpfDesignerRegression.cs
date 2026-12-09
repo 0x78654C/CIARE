@@ -31,6 +31,7 @@ internal static class WpfDesignerRegression
             assert(renderer.Views[control].GetType() == spec.Type, spec.Kind + " previews as a native WPF control");
             assert(WpfCatalog.Events(control).Any(e => e.Name == WpfCatalog.DefaultEvent(control)), spec.Kind + " has a valid default event");
         }
+        MaterialPreviewChecks(assert);
         var layout = new WpfSession($"<Window xmlns=\"{WpfDocument.Presentation}\"><Viewbox><Viewbox.Child><UniformGrid Columns=\"2\"/></Viewbox.Child></Viewbox></Window>");
         layout.Add("Expander", layout.Document.Root);
         var expander = layout.Selected;
@@ -84,12 +85,18 @@ internal static class WpfDesignerRegression
         assert(WpfCodeBehind.EnsureHandler(genericCode, document, valueEvent, "Volume_Changed") == genericCode, "Existing generic routed event handlers accept C# type aliases");
 
         string folder = Path.Combine(GlobalVariables.userProfileDirectory, "WpfDesigner"); Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "DesignerWpfTest.csproj"), """
+            <Project><ItemGroup><Reference Include="MaterialDesignThemes.Wpf, Version=4.0.0.2422" /></ItemGroup></Project>
+            """);
         string path = Path.Combine(folder, "MainWindow.xaml"); File.WriteAllText(path, Xaml); File.WriteAllText(path + ".cs", Code);
         main.ClientSize = new Size(1480, 900);
         main.ExplorerTreeFeature.LoadFileExplorerFolder(folder); main.ExplorerTreeFeature.OpenFileFromExplorer(path); Application.DoEvents();
         var page = main.EditorTabControl.SelectedTab;
         var tab = main.WpfDesignerFeature.Get(page);
         assert(tab?.Designer != null && tab.IsDesignView, "Opening a WPF window automatically opens its integrated designer");
+        var toolbox = (TreeView)typeof(WpfDesignerControl).GetField("_toolbox", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(tab.Designer);
+        assert(toolbox.Nodes.Cast<TreeNode>().Single(n => n.Text == "Material Design").Nodes.Cast<TreeNode>()
+            .Select(n => n.Text).SequenceEqual(new[] { "PackIcon", "PopupBox" }), "The project reference enables Material tools before the window declares their namespace");
         assert(tab.Designer.Parent == page && main.OwnedForms.Length == 0, "WPF design view is embedded in the editor tab");
         assert(!main.liveShareToolStripMenuItem.Enabled, "Live Share cannot start on the WPF design surface");
         var session = tab.Designer.Session;
@@ -189,6 +196,48 @@ internal static class WpfDesignerRegression
             File.WriteAllText(Path.Combine(probeFolder, className + ".xaml.cs"), generated);
         }
     }
+    private static void MaterialPreviewChecks(Action<bool, string> assert)
+    {
+        var source = $"""
+            <Window xmlns="{WpfDocument.Presentation}" xmlns:md="{WpfCatalog.Material}">
+              <StackPanel>
+                <ListViewItem><StackPanel Orientation="Horizontal"><md:PackIcon Kind="Twitch" Width="37" Height="36" Foreground="Purple"/><TextBlock Text="Channel"/></StackPanel></ListViewItem>
+                <md:PopupBox PlacementMode="BottomAndAlignRightEdges" StaysOpen="False"><StackPanel><Button Content="About"/><Button Content="Exit"/></StackPanel></md:PopupBox>
+              </StackPanel>
+            </Window>
+            """;
+        var session = new WpfSession(source);
+        var renderer = new WpfRenderer();
+        using var bitmap = renderer.Render(session.Document);
+        var icon = renderer.Views.Values.OfType<MaterialDesignThemes.Wpf.PackIcon>().Single();
+        var popup = renderer.Views.Values.OfType<MaterialDesignThemes.Wpf.PopupBox>().Single();
+        assert(icon.Kind == MaterialDesignThemes.Wpf.PackIconKind.Twitch && !string.IsNullOrEmpty(icon.Data) &&
+            icon.Template != null && icon.Foreground.ToString() == "#FF800080", "Material icons inside ListViewItems use their actual geometry, template and foreground");
+        assert(popup.Template != null && !popup.StaysOpen && popup.PopupContent is System.Windows.Controls.StackPanel { Children.Count: 2 },
+            "The native Material popup retains its menu buttons and interaction settings");
+        using (var preview = new Form { ShowInTaskbar = false, Opacity = 0 })
+        using (var host = new System.Windows.Forms.Integration.ElementHost { Dock = DockStyle.Fill })
+        {
+            host.Child = renderer.Build(session.Document, designMode: false);
+            preview.Controls.Add(host); preview.Show(); Application.DoEvents();
+            popup = renderer.Views.Values.OfType<MaterialDesignThemes.Wpf.PopupBox>().Single();
+            popup.IsPopupOpen = true; Application.DoEvents();
+            assert(((System.Windows.Controls.StackPanel)popup.PopupContent).IsVisible, "The Material menu opens inside the interactive WinForms-hosted WPF preview");
+            popup.IsPopupOpen = false; host.Child = null; preview.Close();
+        }
+        assert(source == session.Document.Serialize(), "Preview preserves the original Material namespace and markup");
+        session.Select(session.Document.Elements.Single(e => e.Name.LocalName == "PackIcon"));
+        new WpfPropertyView(session).GetProperties()["Kind"].SetValue(session, MaterialDesignThemes.Wpf.PackIconKind.Menu);
+        session.Add("PackIcon", session.Document.Elements.First(e => e.Name.LocalName == "StackPanel"));
+        assert(session.Selected.Name == WpfCatalog.Material + "PackIcon" && session.Document.Serialize().Contains("<md:PackIcon"),
+            "The Material toolbox inserts into the original namespace");
+        session.Undo(); session.Undo(); assert(session.Document.Serialize() == source, "Undo preserves the imported Material window");
+        var plain = WpfDocument.Create("Test.Plain");
+        var added = plain.Add("PackIcon", plain.Root, 0, 0);
+        assert(added.Name.Namespace == WpfCatalog.Material && plain.Root.GetPrefixOfNamespace(WpfCatalog.Material) == "materialDesign",
+            "The first Material control adds the XAML namespace");
+    }
+
     private static void Mouse(Control control, string method, Point p) => control.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)
         .Invoke(control, new object[] { new MouseEventArgs(MouseButtons.Left, 1, p.X, p.Y, 0) });
     private static void Capture(Form form, string name) { using var image = new Bitmap(form.Width, form.Height); form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size)); image.Save(Path.Combine(AppContext.BaseDirectory, name)); }

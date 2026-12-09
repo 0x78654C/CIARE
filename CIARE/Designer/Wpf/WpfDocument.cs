@@ -19,6 +19,8 @@ internal sealed class WpfDocument
     internal XElement Root => Xml.Root;
     internal string ClassName => (string)Root.Attribute(Xaml + "Class") ?? "";
     internal IEnumerable<XElement> Elements => Walk(Root);
+    internal bool UsesMaterialDesign => Root.DescendantsAndSelf().Any(e =>
+        e.Name.Namespace == WpfCatalog.Material || e.Attributes().Any(a => a.IsNamespaceDeclaration && a.Value == WpfCatalog.Material.NamespaceName));
     internal WpfDocument(string source)
     {
         using var reader = XmlReader.Create(new StringReader(source), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 2_000_000 });
@@ -30,7 +32,8 @@ internal sealed class WpfDocument
         $"<Window x:Class=\"{className}\" xmlns=\"{Presentation}\" xmlns:x=\"{Xaml}\"\n        Title=\"{System.Security.SecurityElement.Escape(title)}\" Width=\"800\" Height=\"450\">\n    <Grid>\n    </Grid>\n</Window>\n");
     internal string Serialize() => !_changed ? _original : (Xml.Declaration == null ? "" : Xml.Declaration + Environment.NewLine) + Xml.ToString(SaveOptions.DisableFormatting);
     internal static IEnumerable<XElement> Children(XElement e) => e.Elements().SelectMany(child =>
-        child.Name.LocalName.EndsWith(".Children", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Child", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Content", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Items", StringComparison.Ordinal)
+        e.Name == Presentation + "RichTextBox" && child.Name == Presentation + "FlowDocument" ? Enumerable.Empty<XElement>() :
+        child.Name == WpfCatalog.Material + "PopupBox.PopupContent" || child.Name.LocalName.EndsWith(".Children", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Child", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Content", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Items", StringComparison.Ordinal)
             ? child.Elements() : child.Name.LocalName.Contains('.') ? Enumerable.Empty<XElement>() : new[] { child });
     private static IEnumerable<XElement> Walk(XElement e) { yield return e; foreach (var child in Children(e)) foreach (var item in Walk(child)) yield return item; }
     internal static string Name(XElement e) => (string)e.Attribute(Xaml + "Name") ?? (string)e.Attribute("Name") ?? "";
@@ -92,20 +95,29 @@ internal sealed class WpfDocument
             if (!WpfCatalog.IsContainer(parent)) throw new InvalidDataException("This container already has content. Add a panel in XAML to hold multiple controls.");
         }
         if (SingleItemParent(parent, kind)) throw new InvalidDataException("Choose a matching item for this container, or select its content panel.");
-        if (WpfCatalog.SingleContent(parent) && (parent.Attribute("Content") != null || parent.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value))))
+        if (WpfCatalog.SingleContent(parent) && (parent.Attribute("Content") != null ||
+            parent.Name == WpfCatalog.Material + "PopupBox" && parent.Attribute("PopupContent") != null ||
+            parent.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value))))
             throw new InvalidDataException("This container already has content. Edit its content in XAML first.");
         if (parent.Attribute("ItemsSource") != null) throw new InvalidDataException("This control uses ItemsSource. Edit its items or binding in XAML.");
         return parent;
     }
     internal static XElement ContentTarget(XElement parent) => parent.Elements().FirstOrDefault(e =>
-        e.Name.LocalName is "Panel.Children" || e.Name.LocalName == parent.Name.LocalName + ".Children" ||
+        e.Name == WpfCatalog.Material + "PopupBox.PopupContent" || e.Name.LocalName is "Panel.Children" || e.Name.LocalName == parent.Name.LocalName + ".Children" ||
         e.Name.LocalName == parent.Name.LocalName + ".Items" || e.Name.LocalName == parent.Name.LocalName + ".Content" ||
         e.Name.LocalName == parent.Name.LocalName + ".Child" || e.Name.LocalName == "Decorator.Child") ?? parent;
     internal XElement Add(string kind, XElement parent, double x, double y)
     {
-        var spec = WpfCatalog.Controls.First(s => s.Kind == kind);
+        var spec = WpfCatalog.Controls.Concat(WpfCatalog.MaterialControls).First(s => s.Kind == kind);
         parent = InsertionParent(parent, kind);
-        var element = new XElement(Presentation + kind, new XAttribute(Xaml + "Name", UniqueName(kind)));
+        if (spec.Namespace == WpfCatalog.Material && parent.GetPrefixOfNamespace(WpfCatalog.Material) == null)
+        {
+            var prefix = "materialDesign";
+            for (int i = 2; parent.GetNamespaceOfPrefix(prefix) != null; i++) prefix = "materialDesign" + i;
+            Root.SetAttributeValue(XNamespace.Xmlns + prefix, WpfCatalog.Material.NamespaceName);
+        }
+        var element = new XElement((spec.Namespace ?? Presentation) + kind, new XAttribute(Xaml + "Name", UniqueName(kind)));
+        if (kind == "PackIcon") element.SetAttributeValue("Kind", "Star");
         if (double.IsFinite(spec.Width)) element.SetAttributeValue("Width", WpfCatalog.Format(spec.Width));
         if (double.IsFinite(spec.Height)) element.SetAttributeValue("Height", WpfCatalog.Format(spec.Height));
         if (spec.Content.Length > 0) element.SetAttributeValue(kind == "TextBlock" ? "Text" : kind is "GroupBox" or "Expander" or "TabItem" or "TreeViewItem" ? "Header" : "Content", spec.Content);
