@@ -30,7 +30,7 @@ internal sealed class WpfDocument
         $"<Window x:Class=\"{className}\" xmlns=\"{Presentation}\" xmlns:x=\"{Xaml}\"\n        Title=\"{System.Security.SecurityElement.Escape(title)}\" Width=\"800\" Height=\"450\">\n    <Grid>\n    </Grid>\n</Window>\n");
     internal string Serialize() => !_changed ? _original : (Xml.Declaration == null ? "" : Xml.Declaration + Environment.NewLine) + Xml.ToString(SaveOptions.DisableFormatting);
     internal static IEnumerable<XElement> Children(XElement e) => e.Elements().SelectMany(child =>
-        child.Name.LocalName.EndsWith(".Children", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Content", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Items", StringComparison.Ordinal)
+        child.Name.LocalName.EndsWith(".Children", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Child", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Content", StringComparison.Ordinal) || child.Name.LocalName.EndsWith(".Items", StringComparison.Ordinal)
             ? child.Elements() : child.Name.LocalName.Contains('.') ? Enumerable.Empty<XElement>() : new[] { child });
     private static IEnumerable<XElement> Walk(XElement e) { yield return e; foreach (var child in Children(e)) foreach (var item in Walk(child)) yield return item; }
     internal static string Name(XElement e) => (string)e.Attribute(Xaml + "Name") ?? (string)e.Attribute("Name") ?? "";
@@ -99,7 +99,8 @@ internal sealed class WpfDocument
     }
     internal static XElement ContentTarget(XElement parent) => parent.Elements().FirstOrDefault(e =>
         e.Name.LocalName is "Panel.Children" || e.Name.LocalName == parent.Name.LocalName + ".Children" ||
-        e.Name.LocalName == parent.Name.LocalName + ".Items" || e.Name.LocalName == parent.Name.LocalName + ".Content") ?? parent;
+        e.Name.LocalName == parent.Name.LocalName + ".Items" || e.Name.LocalName == parent.Name.LocalName + ".Content" ||
+        e.Name.LocalName == parent.Name.LocalName + ".Child" || e.Name.LocalName == "Decorator.Child") ?? parent;
     internal XElement Add(string kind, XElement parent, double x, double y)
     {
         var spec = WpfCatalog.Controls.First(s => s.Kind == kind);
@@ -107,12 +108,13 @@ internal sealed class WpfDocument
         var element = new XElement(Presentation + kind, new XAttribute(Xaml + "Name", UniqueName(kind)));
         if (double.IsFinite(spec.Width)) element.SetAttributeValue("Width", WpfCatalog.Format(spec.Width));
         if (double.IsFinite(spec.Height)) element.SetAttributeValue("Height", WpfCatalog.Format(spec.Height));
-        if (spec.Content.Length > 0) element.SetAttributeValue(kind == "TextBlock" ? "Text" : kind is "GroupBox" or "TabItem" or "TreeViewItem" ? "Header" : "Content", spec.Content);
+        if (spec.Content.Length > 0) element.SetAttributeValue(kind == "TextBlock" ? "Text" : kind is "GroupBox" or "Expander" or "TabItem" or "TreeViewItem" ? "Header" : "Content", spec.Content);
+        if (kind == "Expander") element.SetAttributeValue("IsExpanded", "True");
         if (parent.Name.LocalName == "Canvas") { element.SetAttributeValue("Canvas.Left", WpfCatalog.Format(x)); element.SetAttributeValue("Canvas.Top", WpfCatalog.Format(y)); }
         else if (parent.Name.LocalName is "Grid" or "Border" or "Window" or "Page" or "UserControl")
         { element.SetAttributeValue("HorizontalAlignment", "Left"); element.SetAttributeValue("VerticalAlignment", "Top"); element.SetAttributeValue("Margin", $"{WpfCatalog.Format(x)},{WpfCatalog.Format(y)},0,0"); }
         if (kind == "TabControl") element.Add(new XElement(Presentation + "TabItem", new XAttribute("Header", "Tab 1"), new XElement(Presentation + "Grid")));
-        else if (kind is "GroupBox" or "ScrollViewer" or "TabItem") element.Add(new XElement(Presentation + "Grid"));
+        else if (kind is "GroupBox" or "Expander" or "ScrollViewer" or "TabItem") element.Add(new XElement(Presentation + "Grid"));
         else if (kind is "ComboBox" or "ListBox") element.Add(new XElement(Presentation + (kind + "Item"), new XAttribute("Content", "Item 1")));
         ContentTarget(parent).Add(new XText(Environment.NewLine + new string(' ', parent.Ancestors().Count() * 4 + 4)), element, new XText(Environment.NewLine + new string(' ', parent.Ancestors().Count() * 4)));
         return element;

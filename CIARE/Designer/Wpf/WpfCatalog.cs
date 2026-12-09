@@ -19,6 +19,8 @@ internal static class WpfCatalog
     internal static readonly WpfControlSpec[] Controls =
     {
         new("Button", "Common Controls", typeof(Button), 110, 32, "Button"),
+        new("ToggleButton", "Common Controls", typeof(ToggleButton), 110, 32, "Toggle"),
+        new("RepeatButton", "Common Controls", typeof(RepeatButton), 110, 32, "Repeat"),
         new("TextBlock", "Common Controls", typeof(TextBlock), 160, 28, "Text"),
         new("Label", "Common Controls", typeof(Label), 120, 30, "Label"),
         new("TextBox", "Common Controls", typeof(TextBox), 180, 30),
@@ -37,6 +39,10 @@ internal static class WpfCatalog
         new("Separator", "Display", typeof(Separator), 200, 8),
         new("DataGrid", "Data", typeof(DataGrid), 320, 180),
         new("Grid", "Containers", typeof(Grid), 300, 200),
+        new("UniformGrid", "Containers", typeof(UniformGrid), 300, 180),
+        new("Expander", "Containers", typeof(Expander), 240, 150, "Details"),
+        new("Viewbox", "Containers", typeof(Viewbox), 200, 120),
+        new("GridSplitter", "Layout", typeof(GridSplitter), 6, 100),
         new("Canvas", "Containers", typeof(Canvas), 300, 200),
         new("StackPanel", "Containers", typeof(StackPanel), 260, 180),
         new("WrapPanel", "Containers", typeof(WrapPanel), 260, 180),
@@ -56,8 +62,8 @@ internal static class WpfCatalog
         var kind => Controls.FirstOrDefault(s => s.Kind == kind)?.Type
     };
     internal static bool IsContainer(XElement element) => element?.Name.Namespace == WpfDocument.Presentation && element.Name.LocalName is
-        "Window" or "UserControl" or "Page" or "Grid" or "Canvas" or "StackPanel" or "WrapPanel" or "DockPanel" or "Border" or "GroupBox" or "ScrollViewer" or "TabControl" or "TabItem" or "ComboBox" or "ListBox" or "ListView" or "TreeView" or "TreeViewItem";
-    internal static bool SingleContent(XElement e) => e.Name.LocalName is "Window" or "UserControl" or "Page" or "Border" or "GroupBox" or "ScrollViewer" or "TabItem";
+        "Window" or "UserControl" or "Page" or "Grid" or "UniformGrid" or "Canvas" or "StackPanel" or "WrapPanel" or "DockPanel" or "Border" or "GroupBox" or "Expander" or "Viewbox" or "ScrollViewer" or "TabControl" or "TabItem" or "ComboBox" or "ListBox" or "ListView" or "TreeView" or "TreeViewItem";
+    internal static bool SingleContent(XElement e) => e.Name.LocalName is "Window" or "UserControl" or "Page" or "Border" or "Viewbox" or "Expander" or "GroupBox" or "ScrollViewer" or "TabItem";
     internal static IEnumerable<EventSpec> Events(XElement e) => (TypeFor(e)?.GetEvents() ?? Array.Empty<System.Reflection.EventInfo>())
         .Where(v => !Attribute.IsDefined(v, typeof(ObsoleteAttribute)))
         .Select(v => (Event: v, Args: v.EventHandlerType?.GetMethod("Invoke")?.GetParameters()))
@@ -71,7 +77,7 @@ internal static class WpfCatalog
         "TextBox" => "TextChanged", "PasswordBox" => "PasswordChanged", "CheckBox" or "RadioButton" => "Checked",
         "ComboBox" or "ListBox" or "ListView" or "TabControl" or "DataGrid" => "SelectionChanged", "TreeView" => "SelectedItemChanged",
         "Slider" => "ValueChanged", "DatePicker" => "SelectedDateChanged", "Calendar" => "SelectedDatesChanged",
-        "Button" => "Click", _ => "Loaded"
+        "Button" or "RepeatButton" => "Click", "ToggleButton" => "Checked", "Expander" => "Expanded", "GridSplitter" => "DragCompleted", _ => "Loaded"
     };
     private static readonly string[] Editable =
     {
@@ -80,6 +86,8 @@ internal static class WpfCatalog
         "FontFamily", "FontSize", "FontWeight", "FontStyle", "Text", "Content", "Header", "Title", "IsEnabled", "Visibility", "Opacity", "ToolTip",
         "TextWrapping", "TextAlignment", "AcceptsReturn", "AcceptsTab", "IsReadOnly", "MaxLength", "IsChecked", "IsThreeState", "IsDefault", "IsCancel",
         "Orientation", "LastChildFill", "ItemWidth", "ItemHeight", "Minimum", "Maximum", "Value", "SmallChange", "LargeChange",
+        "Rows", "Columns", "FirstColumn", "IsExpanded", "ExpandDirection", "StretchDirection", "Delay", "Interval",
+        "ResizeDirection", "ResizeBehavior", "ShowsPreview",
         "IsIndeterminate", "IsEditable", "SelectedIndex", "SelectionMode", "AutoGenerateColumns", "CanUserAddRows", "CanUserDeleteRows", "CanUserSortColumns",
         "HorizontalScrollBarVisibility", "VerticalScrollBarVisibility", "Stretch", "FlowDirection", "WindowStartupLocation", "ResizeMode", "ShowInTaskbar"
     };

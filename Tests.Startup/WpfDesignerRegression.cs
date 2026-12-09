@@ -31,6 +31,27 @@ internal static class WpfDesignerRegression
             assert(renderer.Views[control].GetType() == spec.Type, spec.Kind + " previews as a native WPF control");
             assert(WpfCatalog.Events(control).Any(e => e.Name == WpfCatalog.DefaultEvent(control)), spec.Kind + " has a valid default event");
         }
+        var layout = new WpfSession($"<Window xmlns=\"{WpfDocument.Presentation}\"><Viewbox><Viewbox.Child><UniformGrid Columns=\"2\"/></Viewbox.Child></Viewbox></Window>");
+        layout.Add("Expander", layout.Document.Root);
+        var expander = layout.Selected;
+        layout.Add("ToggleButton", expander);
+        layout.Select(expander);
+        layout.Set("IsExpanded", "False");
+        var reopened = new WpfDocument(layout.Document.Serialize());
+        var toggle = reopened.Elements.Single(e => e.Name.LocalName == "ToggleButton");
+        var layoutRenderer = new WpfRenderer();
+        layoutRenderer.Build(reopened, toggle);
+        assert(layoutRenderer.Views.Values.OfType<System.Windows.Controls.Primitives.UniformGrid>().Single().Columns == 2 &&
+            layoutRenderer.Views.Values.OfType<System.Windows.Controls.Expander>().Single().IsExpanded, "A nested selection is visible inside a collapsed expander in Design view");
+        layoutRenderer.Build(reopened, designMode: false);
+        assert(!layoutRenderer.Views.Values.OfType<System.Windows.Controls.Expander>().Single().IsExpanded,
+            "Interactive preview honors the saved expansion state");
+        var scaled = new WpfDocument($"<Window xmlns=\"{WpfDocument.Presentation}\"><Viewbox Width=\"200\" Height=\"100\"><Button Width=\"100\" Height=\"50\"/></Viewbox></Window>");
+        var scaledButton = scaled.Elements.Last();
+        layoutRenderer.Build(scaled);
+        assert(layoutRenderer.Bounds[scaledButton].Size == new Size(200, 100) &&
+            layoutRenderer.ToLayoutUnits(scaledButton, 20, 10) == new System.Windows.Vector(10, 5),
+            "Viewbox selection bounds and drag distances account for the preview scale");
         bool rejected = false;
         try { _ = new WpfDocument("<!DOCTYPE Window [<!ENTITY ext SYSTEM 'file:///missing'>]><Window xmlns=\"" + WpfDocument.Presentation + "\">&ext;</Window>"); }
         catch (System.Xml.XmlException) { rejected = true; }

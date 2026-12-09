@@ -68,7 +68,7 @@ internal static class StartupRegression
 
         using var settings = Registry.CurrentUser.CreateSubKey(GlobalVariables.registryPath);
         settings.SetValue("highlight", scenario == "light" || scenario == "live-share-light" ? "C#-Light" : "C#-Dark");
-        settings.SetValue("OCodeCompletion", (scenario == "completion" || scenario == "memory" || scenario.StartsWith("resources") || scenario.StartsWith("retention")).ToString());
+        settings.SetValue("OCodeCompletion", (scenario == "completion" || scenario == "winforms-diagnostics" || scenario == "memory" || scenario.StartsWith("resources") || scenario.StartsWith("retention")).ToString());
         settings.SetValue("OStartUp", "False");
         settings.SetValue("windowSize", scenario == "corrupt" ? "broken|size|value" : "1000|700");
         if (scenario != "corrupt")
@@ -131,6 +131,11 @@ internal static class StartupRegression
         elapsed.Stop();
         Assert(visibleEvents == 1, "Main form shown once");
         Assert(form.isLoaded, "Main form loaded");
+        if (scenario == "winforms-diagnostics")
+        {
+            CheckWinFormsBootstrapDiagnostics(form);
+            return;
+        }
         if (scenario == "wpf-designer") { WpfDesignerRegression.Run(form, Assert); return; }
         if (scenario == "form-designer")
         {
@@ -338,6 +343,50 @@ internal static class StartupRegression
         Assert(form.IsDisposed, "Completion tolerates a disposed form");
         Pump(100);
         Console.Error.WriteLine($"Startup to Show completed: {elapsed.ElapsedMilliseconds} ms ({scenario})");
+    }
+
+    private static void CheckWinFormsBootstrapDiagnostics(MainForm form)
+    {
+        string folder = Path.Combine(GlobalVariables.userProfileDirectory, "Bootstrap");
+        Directory.CreateDirectory(folder);
+        string project = Path.Combine(folder, "Desktop.csproj");
+        string file = Path.Combine(folder, "Program.cs");
+        const string startup = "namespace Editor.Sample { class Program { static void Main() { ApplicationConfiguration.Initialize(); } } }";
+        const string properties = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><UseWindowsForms>true</UseWindowsForms>" +
+            "<OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework></PropertyGroup></Project>";
+        File.WriteAllText(project, properties);
+        File.WriteAllText(file, startup);
+        form.ExplorerTreeFeature.LoadFileExplorerFolder(folder);
+        FileManage.OpenFileFromArgs("cli|" + file, form.EditorTabControl);
+        var editor = SelectedEditor.GetSelectedEditor();
+
+        bool Suggests(string code, string typed, char trigger, string expected)
+        {
+            int offset = code.IndexOf(typed, StringComparison.Ordinal) + typed.Length;
+            editor.Text = code;
+            var area = editor.ActiveTextAreaControl.TextArea;
+            area.Caret.Position = editor.Document.OffsetToPosition(offset);
+            var provider = new CodeCompletionProvider(form, trigger == '.' ? null : typed);
+            return provider.GenerateCompletionData(file, area, trigger).Any(item => item.Text == expected);
+        }
+
+        string[] Errors(string code) => RealTimeChecker.GetDiagnostics(code, CancellationToken.None, folder, file, true)
+            .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error).Select(d => d.Id).ToArray();
+
+        Assert(Errors(startup).Length == 0, "WinForms bootstrap resolves before any build");
+        string prefix = startup.Replace("ApplicationConfiguration.Initialize()", "ApplicationCon");
+        string receiver = startup.Replace(".Initialize()", "");
+        Assert(Suggests(prefix, "ApplicationCon", 'n', "ApplicationConfiguration"), "Typing the first call suggests the generated type");
+        Assert(Suggests(receiver, "ApplicationConfiguration", '.', "Initialize"), "Typing the dot suggests Initialize before the call exists");
+        Assert(Suggests("namespace Changed; class Program { static void Main() { ApplicationConfiguration; } }",
+            "ApplicationConfiguration", '.', "Initialize"), "Completion follows an unsaved file-scoped namespace");
+        string edited = "namespace Unsaved; class Program { static void Main() { ApplicationConfiguration.Initialize(); ApplicationConfiguration.Typo(); } }";
+        Assert(Errors(edited).SequenceEqual(new[] { "CS0117" }), "The editor buffer resolves Initialize and still flags an unknown member");
+        File.WriteAllText(project, properties.Replace("WinExe", "Library"));
+        Assert(Errors(startup).Contains("CS0103"), "WinForms libraries do not receive the executable bootstrap");
+        Assert(!Suggests(prefix, "ApplicationCon", 'n', "ApplicationConfiguration"), "A library does not offer the generated type");
+        File.WriteAllText(project, properties.Replace("true", "false"));
+        Assert(Errors(startup).Contains("CS0103"), "Non-WinForms executables still report the unknown name");
     }
 
     private static void CheckExplorerNuGetTheme(MainForm form, TextEditorControl editor)

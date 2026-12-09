@@ -16,7 +16,22 @@ internal sealed class DesignNode
 {
     [Browsable(false)] public string Id { get; set; } = Guid.NewGuid().ToString("N");
     [Category("Design"), ReadOnly(true)] public string Kind { get; set; } = "Button";
-    [Category("Design"), DisplayName("(Name)")] public string Name { get; set; } = "button1";
+    private string _name = "button1";
+    [Category("Design"), DisplayName("(Name)")] public string Name
+    {
+        get => _name;
+        set
+        {
+            _name = value;
+            if (Kind != "SplitContainer") return;
+            foreach (var panel in Children)
+            {
+                string part = panel.SourceMember.Split('.').Last();
+                panel.SourceMember = value + "." + part;
+                panel.Name = value + "_" + part;
+            }
+        }
+    }
     [Category("Design")] public string Namespace { get; set; } = "MyApplication";
     [Category("Appearance")] public string Text { get; set; } = "Button";
     [Browsable(false)] public int X { get; set; } = 24;
@@ -50,7 +65,7 @@ internal sealed class DesignNode
     [Browsable(false)] public string SourceMember { get; set; } = "";
     [Browsable(false)] public string SourceType { get; set; } = "";
     [Browsable(false)] public Dictionary<string, string> Options { get; set; } = new();
-    [JsonIgnore, Browsable(false)] public bool IsContainer => Kind is "Form" or "Panel" or "GroupBox" or "TabControl" or "TabPage" or "FlowLayoutPanel" or "TableLayoutPanel";
+    [JsonIgnore, Browsable(false)] public bool IsContainer => Kind is "Form" or "Panel" or "UserControl" or "SplitContainer" or "GroupBox" or "TabControl" or "TabPage" or "FlowLayoutPanel" or "TableLayoutPanel";
     internal Rectangle Bounds { get => new(Location, Size); set { Location = value.Location; Size = value.Size; } }
     public override string ToString() => $"{Name}  :  {(SourceType.Length == 0 ? Kind : SourceType)}";
 }
@@ -136,6 +151,9 @@ internal sealed class DesignDocument
             if (node.Children == null || node.Events == null || node.Items == null || node.Items.Length > 1000 || node.Items.Any(i => i == null))
                 throw new InvalidDataException("Invalid control data.");
             if (node.Children.Count > 0 && !node.IsContainer) throw new InvalidDataException("Only forms, panels, and group boxes can contain controls.");
+            if (node.Kind == "SplitContainer" && (node.Children.Count != 2 || node.Children.Any(c => c?.Kind != "Panel") ||
+                node.Children[0].SourceMember != node.Name + ".Panel1" || node.Children[1].SourceMember != node.Name + ".Panel2"))
+                throw new InvalidDataException("Add controls inside Panel1 or Panel2 of the split container.");
             if (node.Children.Any(c => c != null && (node.Kind == "TabControl" ? c.Kind != "TabPage" : c.Kind == "TabPage")))
                 throw new InvalidDataException("TabPage controls belong inside a TabControl; add ordinary controls to a tab page.");
             foreach (var child in node.Children) Check(child, depth + 1);

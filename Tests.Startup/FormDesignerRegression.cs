@@ -140,6 +140,7 @@ internal static class FormDesignerRegression
         using (var allPreview = DesignCatalog.CreatePreview(everyControl))
             assert(allPreview.Controls.Count == DesignCatalog.Controls.Length - 1, "Every toolbox control can be previewed");
         ExpandedToolboxChecks(assert);
+        SplitLayoutChecks(assert);
         using (var projectDialog = new NewProject())
         {
             T Field<T>(string field) => (T)typeof(NewProject).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(projectDialog);
@@ -222,6 +223,33 @@ internal static class FormDesignerRegression
         assert(preview.Controls.OfType<MonthCalendar>().Single().ShowWeekNumbers, "Calendar options survive source round trips");
         preview.ShowInTaskbar = false; preview.Opacity = 0; preview.Show(); Application.DoEvents();
         Capture(preview, "form-designer-more-controls.png"); preview.Close();
+    }
+
+    private static void SplitLayoutChecks(Action<bool, string> assert)
+    {
+        var empty = new FormSource(DesignCodeGenerator.GenerateDesigner(new DesignDocument()));
+        var session = new DesignSession();
+        session.Reset(DesignDocument.Parse(empty.Document.Serialize()));
+        var split = session.Add("SplitContainer", session.Document.Form, new Point(12, 12));
+        session.Change(() => split.Name = "workspace");
+        split.Options["Orientation"] = "Horizontal";
+        split.Options["SplitterDistance"] = "80";
+        var host = session.Add("UserControl", split.Children[0], Point.Empty);
+        session.Add("Button", host, new Point(4, 4));
+        var grid = session.Add("PropertyGrid", split.Children[1], Point.Empty);
+        session.Change(() => grid.Options["HelpVisible"] = "False");
+        session.Select(split.Id); session.Copy(); session.Select(session.Document.Form.Id); session.Paste();
+        assert(session.Selected.Children[1].SourceMember == session.Selected.Name + ".Panel2", "Copying split layouts retargets the two owned panels");
+        session.Undo();
+        var source = empty.Update(session.Document);
+        var reopened = new FormSource(source);
+        assert(reopened.Update(DesignDocument.Parse(reopened.Document.Serialize())) == source, "Reopening an edited split form preserves its source");
+        CompileAndRun(reopened.Document, source, DesignCodeGenerator.GenerateCodeBehind(reopened.Document), assert, false);
+        using var form = DesignCatalog.CreatePreview(reopened.Document);
+        var preview = form.Controls.OfType<SplitContainer>().Single();
+        assert(preview.Orientation == Orientation.Horizontal && preview.SplitterDistance == 80 &&
+            preview.Panel1.Controls.OfType<UserControl>().Single().Controls.OfType<Button>().Any() &&
+            !preview.Panel2.Controls.OfType<PropertyGrid>().Single().HelpVisible, "Preview restores nested controls in the correct split panels");
     }
 
     private static void SelectionWithoutDragChecks(FormDesignerControl window, Action<bool, string> assert)

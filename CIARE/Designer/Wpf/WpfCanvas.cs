@@ -63,7 +63,8 @@ internal sealed class WpfCanvas : Control
     {
         var parent = Hit(p, true) ?? _session.Document.Root;
         var bounds = NodeBounds(parent);
-        _session.Add(kind, parent, Math.Max(0, Snap(p.X - bounds.Left)), Math.Max(0, Snap(p.Y - bounds.Top)));
+        var local = Renderer.ToLayoutUnits(parent, p.X - bounds.Left, p.Y - bounds.Top);
+        _session.Add(kind, parent, Math.Max(0, Snap((int)Math.Round(local.X))), Math.Max(0, Snap((int)Math.Round(local.Y))));
         ToolKind = null; ToolPlaced?.Invoke(this, EventArgs.Empty);
     }
     private int Snap(int value) => SnapToGrid && (ModifierKeys & Keys.Alt) == 0 ? (int)Math.Round(value / 8d) * 8 : value;
@@ -107,18 +108,19 @@ internal sealed class WpfCanvas : Control
             var bounds = _ghost; var before = _original; int handle = _handle;
             Attempt(() => _session.Change(() =>
             {
-                int dx = bounds.Left - before.Left, dy = bounds.Top - before.Top;
-                if (_session.Selected != _session.Document.Root && (dx != 0 || dy != 0)) MoveSelection(dx, dy);
+                var delta = Renderer.ToLayoutUnits(_session.Selected, bounds.Left - before.Left, bounds.Top - before.Top);
+                if (_session.Selected != _session.Document.Root && (delta.X != 0 || delta.Y != 0)) MoveSelection(delta.X, delta.Y);
                 if (handle >= 0)
                 {
-                    WpfDocument.Set(_session.Selected, "Width", WpfCatalog.Format(bounds.Width));
-                    WpfDocument.Set(_session.Selected, "Height", WpfCatalog.Format(bounds.Height));
+                    var size = Renderer.ToLayoutUnits(_session.Selected, bounds.Width, bounds.Height);
+                    WpfDocument.Set(_session.Selected, "Width", WpfCatalog.Format(size.X));
+                    WpfDocument.Set(_session.Selected, "Height", WpfCatalog.Format(size.Y));
                 }
             }));
         }
         CancelDrag();
     }
-    private void MoveSelection(int dx, int dy)
+    private void MoveSelection(double dx, double dy)
     {
         var element = _session.Selected;
         var parent = WpfDocument.VisualParent(element);
@@ -127,8 +129,9 @@ internal sealed class WpfCanvas : Control
             if (new[] { "Canvas.Left", "Canvas.Top", "Canvas.Right", "Canvas.Bottom" }.Any(p => ((string)element.Attribute(p))?.StartsWith('{') == true))
                 throw new InvalidOperationException("Edit the bound Canvas position in XAML before moving this control.");
             var bounds = NodeBounds(element); var parentBounds = NodeBounds(parent);
-            element.SetAttributeValue("Canvas.Left", WpfCatalog.Format(WpfDocument.Number(element, "Canvas.Left", bounds.Left - parentBounds.Left) + dx));
-            element.SetAttributeValue("Canvas.Top", WpfCatalog.Format(WpfDocument.Number(element, "Canvas.Top", bounds.Top - parentBounds.Top) + dy));
+            var position = Renderer.ToLayoutUnits(parent, bounds.Left - parentBounds.Left, bounds.Top - parentBounds.Top);
+            element.SetAttributeValue("Canvas.Left", WpfCatalog.Format(WpfDocument.Number(element, "Canvas.Left", position.X) + dx));
+            element.SetAttributeValue("Canvas.Top", WpfCatalog.Format(WpfDocument.Number(element, "Canvas.Top", position.Y) + dy));
         }
         else
         {
@@ -161,7 +164,12 @@ internal sealed class WpfCanvas : Control
                 _session.Change(() =>
                 {
                     if (!e.Shift) MoveSelection(dx, dy);
-                    else { var bounds = NodeBounds(_session.Selected); WpfDocument.Set(_session.Selected, "Width", WpfCatalog.Format(Math.Max(8, bounds.Width + dx))); WpfDocument.Set(_session.Selected, "Height", WpfCatalog.Format(Math.Max(8, bounds.Height + dy))); }
+                    else
+                    {
+                        var view = Renderer.Views[_session.Selected];
+                        WpfDocument.Set(_session.Selected, "Width", WpfCatalog.Format(Math.Max(8, view.ActualWidth + dx)));
+                        WpfDocument.Set(_session.Selected, "Height", WpfCatalog.Format(Math.Max(8, view.ActualHeight + dy)));
+                    }
                 });
             }
             else return;

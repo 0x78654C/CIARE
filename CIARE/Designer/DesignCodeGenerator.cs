@@ -24,14 +24,21 @@ internal static class DesignCodeGenerator
         code.AppendLine(Marker).AppendLine("// Edit this form in CIARE's Design view.");
         if (root.Namespace.Length > 0) code.AppendLine($"namespace {root.Namespace}").AppendLine("{");
         code.AppendLine($"    public partial class {root.Name}").AppendLine("    {");
-        foreach (var node in nodes.Skip(1)) code.AppendLine($"        private global::System.Windows.Forms.{node.Kind} {node.Name};");
+        var splitPanels = nodes.Where(n => n.Kind == "SplitContainer").SelectMany(n => n.Children).ToHashSet();
+        var fields = nodes.Skip(1).Where(n => !splitPanels.Contains(n)).ToArray();
+        foreach (var node in fields) code.AppendLine($"        private global::System.Windows.Forms.{node.Kind} {node.Name};");
         code.AppendLine().AppendLine("        private void InitializeComponent()").AppendLine("        {");
-        foreach (var node in nodes.Skip(1)) code.AppendLine($"            this.{node.Name} = new global::System.Windows.Forms.{node.Kind}();");
+        foreach (var node in fields) code.AppendLine($"            this.{node.Name} = new global::System.Windows.Forms.{node.Kind}();");
         foreach (var node in nodes.Where(n => n.IsContainer)) code.AppendLine($"            {Target(node)}.SuspendLayout();");
         code.AppendLine("            this.AutoScaleMode = global::System.Windows.Forms.AutoScaleMode.None;");
         foreach (var node in nodes)
         {
             string target = Target(node);
+            if (splitPanels.Contains(node))
+            {
+                foreach (var binding in node.Events) code.AppendLine($"            {target}.{binding.Key} += this.{binding.Value};");
+                continue;
+            }
             void Set(string property, string value) => code.AppendLine($"            {target}.{property} = {value};");
             code.AppendLine($"            // {node.Name}");
             Set("Name", Literal(node.Name));
@@ -66,7 +73,7 @@ internal static class DesignCodeGenerator
         }
         // Preserve collection order: index zero is the frontmost control in WinForms.
         foreach (var parent in nodes.Where(n => n.IsContainer))
-            foreach (var child in parent.Children) code.AppendLine($"            {Target(parent)}.Controls.Add(this.{child.Name});");
+            foreach (var child in parent.Children.Where(n => !splitPanels.Contains(n))) code.AppendLine($"            {Target(parent)}.Controls.Add(this.{child.Name});");
         foreach (var node in nodes.Reverse().Where(n => n.IsContainer))
         {
             code.AppendLine($"            {Target(node)}.ResumeLayout(false);");
@@ -75,7 +82,7 @@ internal static class DesignCodeGenerator
         code.AppendLine("        }").AppendLine("    }");
         if (root.Namespace.Length > 0) code.AppendLine("}");
         return code.ToString();
-        string Target(DesignNode node) => node == root ? "this" : "this." + node.Name;
+        string Target(DesignNode node) => node == root ? "this" : "this." + (splitPanels.Contains(node) ? node.SourceMember : node.Name);
     }
 
     internal static string GenerateCodeBehind(DesignDocument document, string existing = null)

@@ -62,6 +62,15 @@ internal sealed class FormSource
             node.Id = member; node.SourceMember = member; node.SourceType = supported ? "" : kind;
             node.Text = "";
             _members[member] = node;
+            if (node.Kind == "SplitContainer")
+            {
+                node.Options.Remove("SplitterDistance"); // An imported form may rely on the native default.
+                foreach (var panel in node.Children)
+                {
+                    panel.Id = panel.SourceMember;
+                    _members[panel.SourceMember] = panel;
+                }
+            }
             MemberNames.Add(member);
         }
         // Assignments may precede or follow parenting calls in generated code.
@@ -240,7 +249,7 @@ internal sealed class FormSource
             if (node.Name != original[node.Id].Name || node.Namespace != original[node.Id].Namespace)
                 throw new InvalidDataException("Rename existing form classes and fields in Code view, then reopen Design view.");
         var removed = original.Values.Where(n => !current.ContainsKey(n.Id)).Select(n => n.SourceMember).ToHashSet(StringComparer.Ordinal);
-        var added = current.Values.Where(n => !original.ContainsKey(n.Id)).ToArray();
+        var added = current.Values.Where(n => !original.ContainsKey(n.Id) && !n.SourceMember.Contains('.')).ToArray();
         if (added.Any(n => MemberNames.Contains(n.Name))) throw new InvalidDataException("A new control name conflicts with an existing designer field.");
         string Target(DesignNode n) => n.SourceMember.Length == 0 ? "this." + n.Name : n.SourceMember == "this" ? "this" : "this." + n.SourceMember;
         var changes = new List<TextChange>();
@@ -274,9 +283,12 @@ internal sealed class FormSource
             original.TryGetValue(node.Id, out var old);
             var props = Properties(node, node == edited.Form);
             var oldProps = old == null ? new Dictionary<string, string>() : Properties(old, old == Document.Form);
-            if (old == null) additions.Add($"this.{node.Name} = new global::System.Windows.Forms.{node.Kind}();");
-            foreach (var property in props)
-                if (!oldProps.TryGetValue(property.Key, out string prior) || prior != property.Value) Set(node, property.Key, property.Value);
+            if (old != null || !node.SourceMember.Contains('.'))
+            {
+                if (old == null) additions.Add($"this.{node.Name} = new global::System.Windows.Forms.{node.Kind}();");
+                foreach (var property in props)
+                    if (!oldProps.TryGetValue(property.Key, out string prior) || prior != property.Value) Set(node, property.Key, property.Value);
+            }
             if (DesignCatalog.HasItems(node.Kind) && (old == null || !node.Items.SequenceEqual(old.Items)))
             {
                 string owner = node.SourceMember.Length == 0 ? node.Name : node.SourceMember;

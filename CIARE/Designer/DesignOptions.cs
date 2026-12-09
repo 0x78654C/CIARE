@@ -32,7 +32,8 @@ internal static class DesignOptions
         "ShowToday", "ShowTodayCircle", "ShowWeekNumbers", "MaxSelectionCount", "FirstDayOfWeek", "CalendarDimensions",
         "AllowUserToAddRows", "AllowUserToDeleteRows", "AllowUserToOrderColumns", "AllowUserToResizeColumns", "AllowUserToResizeRows", "AutoGenerateColumns",
         "AutoSizeColumnsMode", "AutoSizeRowsMode", "ColumnHeadersVisible", "RowHeadersVisible", "CellBorderStyle", "ColumnHeadersBorderStyle", "RowHeadersBorderStyle", "EditMode",
-        "MinSize", "MinExtra",
+        "MinSize", "MinExtra", "FixedPanel", "IsSplitterFixed", "SplitterDistance",
+        "HelpVisible", "ToolbarVisible", "PropertySort",
         "FormBorderStyle", "StartPosition", "ControlBox", "MaximizeBox", "MinimizeBox", "ShowIcon", "ShowInTaskbar", "KeyPreview", "TopMost"
     };
     private sealed record Option(PropertyDescriptor Property, object Default);
@@ -45,6 +46,7 @@ internal static class DesignOptions
             .Where(p => p.PropertyType.IsEnum || p.PropertyType == typeof(string) || p.PropertyType == typeof(bool) ||
                 p.PropertyType == typeof(int) || p.PropertyType == typeof(decimal) || p.PropertyType == typeof(float) ||
                 p.PropertyType == typeof(char) || p.PropertyType == typeof(Size) || p.PropertyType == typeof(Padding) || p.PropertyType == typeof(Cursor))
+            .OrderBy(p => p.Name == "SplitterDistance") // Apply orientation and size before positioning the divider.
             .Select(p => new Option(p, DefaultValue(key, p, control))).ToArray();
     });
     private static object DefaultValue(string kind, PropertyDescriptor property, Control control) => property.Name switch

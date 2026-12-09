@@ -22,7 +22,11 @@ internal sealed class WpfRenderer
         Views.Clear(); Bounds.Clear(); Approximations = 0;
         var root = BuildElement(document.Root, true, designMode);
         foreach (var ancestor in selected?.AncestorsAndSelf() ?? Enumerable.Empty<XElement>())
-            if (Views.TryGetValue(ancestor, out var item) && item is TabItem tab) tab.IsSelected = true;
+            if (Views.TryGetValue(ancestor, out var item))
+            {
+                if (item is TabItem tab) tab.IsSelected = true;
+                if (designMode && item is Expander expander && ancestor != selected) expander.IsExpanded = true;
+            }
         root.Width = Math.Clamp(WpfDocument.Number(document.Root, "Width", 800), 100, 2000);
         root.Height = Math.Clamp(WpfDocument.Number(document.Root, "Height", 450), 100, 1500);
         if (root is Border border && border.Background == null) border.Background = Brushes.White;
@@ -31,12 +35,21 @@ internal sealed class WpfRenderer
         {
             try
             {
-                var p = pair.Value == root ? new Point() : pair.Value.TransformToAncestor(root).Transform(new Point());
-                Bounds[pair.Key] = new System.Drawing.Rectangle((int)Math.Round(p.X), (int)Math.Round(p.Y), Math.Max(1, (int)Math.Round(pair.Value.ActualWidth)), Math.Max(1, (int)Math.Round(pair.Value.ActualHeight)));
+                var rect = new Rect(pair.Value.RenderSize);
+                if (pair.Value != root) rect = pair.Value.TransformToAncestor(root).TransformBounds(rect);
+                Bounds[pair.Key] = new System.Drawing.Rectangle((int)Math.Round(rect.X), (int)Math.Round(rect.Y),
+                    Math.Max(1, (int)Math.Round(rect.Width)), Math.Max(1, (int)Math.Round(rect.Height)));
             }
             catch (InvalidOperationException) { } // Unselected tab content is not part of the visual tree.
         }
         return root;
+    }
+    internal Vector ToLayoutUnits(XElement element, double dx, double dy)
+    {
+        var root = element.Document.Root;
+        if (element != root && Bounds.ContainsKey(element) && Views[element].TransformToAncestor(Views[root]).Inverse is { } inverse)
+            return inverse.Transform(new Point(dx, dy)) - inverse.Transform(new Point());
+        return new Vector(dx, dy);
     }
     internal System.Drawing.Bitmap Render(WpfDocument document, XElement selected = null)
     {

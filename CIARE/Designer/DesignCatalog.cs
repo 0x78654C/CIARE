@@ -23,10 +23,12 @@ internal static class DesignCatalog
         new("MaskedTextBox", "Common Controls", 160, 28, "##"), new("CheckedListBox", "Common Controls", 176, 112, "☑"),
         new("DomainUpDown", "Common Controls", 160, 28, "↕"), new("MonthCalendar", "Common Controls", 230, 176, "▦"),
         new("Panel", "Containers", 256, 176, "□"), new("GroupBox", "Containers", 256, 176, "▤"),
+        new("SplitContainer", "Containers", 320, 200, "◫"), new("UserControl", "Containers", 240, 160, "□"),
         new("TabControl", "Containers", 320, 220, "▤"), new("TabPage", "Containers", 300, 190, "□"),
         new("FlowLayoutPanel", "Containers", 256, 176, "⇢"), new("TableLayoutPanel", "Containers", 256, 176, "▦"),
         new("Splitter", "Containers", 6, 176, "║"),
         new("DataGridView", "Data", 320, 184, "▦"),
+        new("PropertyGrid", "Data", 240, 200, "▤"),
         new("ProgressBar", "Display", 200, 24, "▬"), new("TrackBar", "Display", 200, 48, "↔"),
         new("TreeView", "Display", 176, 160, "⊞"), new("ListView", "Display", 224, 160, "▥"),
         new("HScrollBar", "Display", 200, 20, "↔"), new("VScrollBar", "Display", 20, 160, "↕")
@@ -44,6 +46,16 @@ internal static class DesignCatalog
                 ? SystemColors.Window : SystemColors.Control
         };
         if (kind == "Splitter") node.Dock = DockStyle.Left;
+        if (kind == "SplitContainer")
+        {
+            node.Options["SplitterDistance"] = "158";
+            foreach (string part in new[] { "Panel1", "Panel2" })
+            {
+                var panel = Create("Panel", name + "_" + part, Point.Empty);
+                panel.SourceMember = name + "." + part;
+                node.Children.Add(panel);
+            }
+        }
         if (kind == "DataGridView") node.Options["ColumnCount"] = "3";
         return node;
     }
@@ -62,7 +74,8 @@ internal static class DesignCatalog
         "ComboBox" or "ListBox" or "ListView" => "SelectedIndexChanged", "TreeView" => "AfterSelect", "LinkLabel" => "LinkClicked",
         "NumericUpDown" or "DateTimePicker" or "TrackBar" => "ValueChanged", "CheckedListBox" => "ItemCheck",
         "DomainUpDown" => "SelectedItemChanged", "MonthCalendar" => "DateChanged", "DataGridView" => "CellContentClick",
-        "HScrollBar" or "VScrollBar" => "Scroll", "Splitter" => "SplitterMoved", _ => "Click"
+        "HScrollBar" or "VScrollBar" => "Scroll", "Splitter" or "SplitContainer" => "SplitterMoved",
+        "PropertyGrid" => "PropertyValueChanged", "UserControl" => "Load", _ => "Click"
     };
 
     internal static Control CreateControl(DesignNode node, bool designing)
@@ -77,6 +90,7 @@ internal static class DesignCatalog
             "MaskedTextBox" => new MaskedTextBox(), "CheckedListBox" => new CheckedListBox { IntegralHeight = false },
             "DomainUpDown" => new DomainUpDown(), "MonthCalendar" => new MonthCalendar(), "DataGridView" => new DataGridView(),
             "Splitter" => new Splitter(),
+            "SplitContainer" => new SplitContainer(), "PropertyGrid" => new PropertyGrid(), "UserControl" => new UserControl(),
             "HScrollBar" => new HScrollBar { Minimum = node.Minimum, Maximum = node.Maximum, Value = node.Value },
             "VScrollBar" => new VScrollBar { Minimum = node.Minimum, Maximum = node.Maximum, Value = node.Value },
             "LinkLabel" => new LinkLabel(), "Panel" => new Panel(), "GroupBox" => new GroupBox(),
@@ -114,7 +128,16 @@ internal static class DesignCatalog
             if (control is ListBox list) list.Items.AddRange(node.Items);
             if (control is DomainUpDown domain) domain.Items.AddRange(node.Items);
             DesignOptions.Apply(node, control);
-            foreach (var child in node.Children) control.Controls.Add(CreateControl(child, designing));
+            if (control is SplitContainer split)
+            {
+                foreach (var panel in node.Children)
+                {
+                    var target = panel.SourceMember.EndsWith(".Panel1", StringComparison.Ordinal) ? split.Panel1 : split.Panel2;
+                    target.Name = panel.Name;
+                    foreach (var child in panel.Children) target.Controls.Add(CreateControl(child, designing));
+                }
+            }
+            else foreach (var child in node.Children) control.Controls.Add(CreateControl(child, designing));
             control.ResumeLayout(true);
             control.Anchor = node.Anchor;
             control.Dock = node.Dock;

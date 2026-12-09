@@ -74,6 +74,7 @@ internal sealed class DesignSession
         var node = DesignCatalog.Create(kind, Document.UniqueName(kind), location);
         Change(() =>
         {
+            if (parent.Kind == "SplitContainer") parent = parent.Children[0];
             if (parent.Kind == "TabControl" && kind != "TabPage")
             {
                 if (parent.Children.Count == 0) parent.Children.Add(DesignCatalog.Create("TabPage", Document.UniqueName("TabPage"), Point.Empty));
@@ -95,7 +96,7 @@ internal sealed class DesignSession
     internal void Copy()
     {
         if (Selected == Document.Form) return;
-        if (DesignDocument.Enumerate(Selected).Any(n => n.SourceType.Length > 0 || n.SourceMember.Contains('.')))
+        if (Selected.SourceMember.Contains('.') || DesignDocument.Enumerate(Selected).Any(n => n.SourceType.Length > 0))
             throw new InvalidOperationException("Copy controls with custom types or internal panels in the designer source.");
         _clipboard = JsonSerializer.Serialize(Selected, DesignDocument.JsonOptions);
     }
@@ -103,6 +104,7 @@ internal sealed class DesignSession
     {
         if (_clipboard == null) return;
         var parent = Selected.IsContainer ? Selected : Document.ParentOf(Selected);
+        if (parent.Kind == "SplitContainer") parent = parent.Children[0];
         Change(() =>
         {
             var clone = JsonSerializer.Deserialize<DesignNode>(_clipboard, DesignDocument.JsonOptions);
@@ -112,10 +114,11 @@ internal sealed class DesignSession
             foreach (var node in DesignDocument.Enumerate(clone))
             {
                 node.Id = Guid.NewGuid().ToString("N");
+                node.Events.Clear();
+                if (node.SourceMember.Contains('.')) continue;
                 node.SourceMember = "";
                 node.SourceType = "";
                 node.Name = Document.UniqueName(node.Kind);
-                node.Events.Clear();
             }
             SelectedId = clone.Id;
         });
@@ -123,7 +126,7 @@ internal sealed class DesignSession
     internal void Reorder(bool front)
     {
         var selected = Selected;
-        if (selected == Document.Form) return;
+        if (selected == Document.Form || selected.SourceMember.Contains('.')) return;
         var parent = Document.ParentOf(selected);
         Change(() => { parent.Children.Remove(selected); parent.Children.Insert(front ? 0 : parent.Children.Count, selected); });
     }
