@@ -280,7 +280,7 @@ namespace CIARE.Roslyn
             catch (InvalidOperationException) { }
         }
 
-        private static List<Diagnostic> GetDiagnostics(string code, CancellationToken ct,
+        internal static List<Diagnostic> GetDiagnostics(string code, CancellationToken ct,
             string workspaceFolder = null, string currentFilePath = null, bool useProjectReferences = false)
         {
             var parseOptions = BuildParseOptions(GlobalVariables.Framework);
@@ -314,7 +314,7 @@ namespace CIARE.Roslyn
                         parseOptions, ct));
                 }
 
-                syntaxTrees.AddRange(BuildWorkspaceSyntaxTrees(currentFilePath, projectFiles,
+                syntaxTrees.AddRange(BuildWorkspaceSyntaxTrees(syntaxTree, projectFiles,
                     parseOptions, ct));
             }
 
@@ -460,14 +460,14 @@ namespace CIARE.Roslyn
                 .Any(segment => segment.StartsWith(framework, StringComparison.OrdinalIgnoreCase));
         }
 
-        private static List<SyntaxTree> BuildWorkspaceSyntaxTrees(string currentFilePath,
+        private static List<SyntaxTree> BuildWorkspaceSyntaxTrees(SyntaxTree activeTree,
             IList<string> projectFiles, CSharpParseOptions parseOptions, CancellationToken ct)
         {
             var trees = new List<SyntaxTree>();
             if (projectFiles == null || projectFiles.Count == 0)
                 return trees;
 
-            string normalizedCurrentFile = NormalizePath(currentFilePath);
+            string normalizedCurrentFile = NormalizePath(activeTree.FilePath);
             var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrEmpty(normalizedCurrentFile))
                 seenFiles.Add(normalizedCurrentFile);
@@ -496,9 +496,41 @@ namespace CIARE.Roslyn
                         // Ignore unreadable workspace files; the active editor should still be checked.
                     }
                 }
+
+                // The first project owns the editor buffer. The SDK-generated type is internal
+                // and must not be supplied by a referenced WinForms executable.
+                if (projectFile == projectFiles[0] && ProjectGeneratesWinFormsBootstrap(projectFile))
+                {
+                    var call = WinFormsBootstrap.FindCall(trees.Prepend(activeTree), ct);
+                    if (call != null)
+                        trees.Add(WinFormsBootstrap.CreateTree(WinFormsBootstrap.NamespaceAt(call), parseOptions, ct));
+                }
             }
 
             return trees;
+        }
+
+        internal static bool ProjectGeneratesWinFormsBootstrap(string projectFile)
+        {
+            if (string.IsNullOrWhiteSpace(projectFile))
+                return false;
+            try
+            {
+                var document = XDocument.Load(projectFile);
+                if (!ProjectPropertyIsTrue(document, "UseWindowsForms"))
+                    return false;
+
+                string framework = GetReferenceTargetFramework(ReadProjectTargetFramework(document));
+                if (!Version.TryParse(GetVersionPrefixFromTargetFramework(framework), out var version) || version.Major < 6)
+                    return false;
+
+                string outputType = document.Descendants().LastOrDefault(e => e.Name.LocalName == "OutputType")?.Value.Trim();
+                return string.Equals(outputType, "WinExe", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(outputType, "Exe", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (System.Xml.XmlException) { return false; }
         }
 
         private sealed class GeneratedXamlClassInfo
@@ -1803,29 +1835,33 @@ namespace CIARE.Roslyn
 
             try
             {
-                var document = XDocument.Load(projectFile);
-                string targetFramework = document.Descendants()
-                    .FirstOrDefault(element => string.Equals(element.Name.LocalName, "TargetFramework",
-                        StringComparison.Ordinal))?.Value?.Trim();
-                if (!string.IsNullOrWhiteSpace(targetFramework))
-                    return targetFramework;
-
-                string targetFrameworks = document.Descendants()
-                    .FirstOrDefault(element => string.Equals(element.Name.LocalName, "TargetFrameworks",
-                        StringComparison.Ordinal))?.Value;
-                targetFramework = SplitTargetFrameworks(targetFrameworks).FirstOrDefault();
-                if (!string.IsNullOrWhiteSpace(targetFramework))
-                    return targetFramework;
-
-                string targetFrameworkVersion = document.Descendants()
-                    .FirstOrDefault(element => string.Equals(element.Name.LocalName, "TargetFrameworkVersion",
-                        StringComparison.Ordinal))?.Value;
-                return NormalizeNetFrameworkVersion(targetFrameworkVersion);
+                return ReadProjectTargetFramework(XDocument.Load(projectFile));
             }
             catch
             {
                 return string.Empty;
             }
+        }
+
+        private static string ReadProjectTargetFramework(XDocument document)
+        {
+            string targetFramework = document.Descendants()
+                .FirstOrDefault(element => string.Equals(element.Name.LocalName, "TargetFramework",
+                    StringComparison.Ordinal))?.Value?.Trim();
+            if (!string.IsNullOrWhiteSpace(targetFramework))
+                return targetFramework;
+
+            string targetFrameworks = document.Descendants()
+                .FirstOrDefault(element => string.Equals(element.Name.LocalName, "TargetFrameworks",
+                    StringComparison.Ordinal))?.Value;
+            targetFramework = SplitTargetFrameworks(targetFrameworks).FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(targetFramework))
+                return targetFramework;
+
+            string targetFrameworkVersion = document.Descendants()
+                .FirstOrDefault(element => string.Equals(element.Name.LocalName, "TargetFrameworkVersion",
+                    StringComparison.Ordinal))?.Value;
+            return NormalizeNetFrameworkVersion(targetFrameworkVersion);
         }
 
         private static IEnumerable<string> SplitTargetFrameworks(string targetFrameworks)

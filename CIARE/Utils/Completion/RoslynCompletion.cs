@@ -46,7 +46,7 @@ namespace CIARE.Utils.Completion
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var context = BuildRoslynCompletionContext(code, currentFilePath, cancellationToken);
+                var context = BuildRoslynCompletionContext(code, currentFilePath, caretOffset, cancellationToken);
                 if (context == null)
                     return result;
 
@@ -151,7 +151,7 @@ namespace CIARE.Utils.Completion
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var context = BuildRoslynCompletionContext(code, currentFilePath, cancellationToken);
+                var context = BuildRoslynCompletionContext(code, currentFilePath, caretOffset, cancellationToken);
                 if (context == null)
                     return result;
 
@@ -173,13 +173,8 @@ namespace CIARE.Utils.Completion
             return result;
         }
 
-        private RoslynCompletionContext BuildRoslynCompletionContext(string code)
-        {
-            return BuildRoslynCompletionContext(code, _mainForm.EditorFeature.GetActiveEditorFilePath(), CancellationToken.None);
-        }
-
         private RoslynCompletionContext BuildRoslynCompletionContext(string code, string currentFilePath,
-            CancellationToken cancellationToken)
+            int caretOffset, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string projectPath = _mainForm.CompletionSyntaxFeature.GetCompletionProjectPath(currentFilePath);
@@ -190,7 +185,7 @@ namespace CIARE.Utils.Completion
             RoslynCompletionProjectSnapshot projectSnapshot = _mainForm.CompletionProjectFeature.GetRoslynCompletionProjectSnapshot(
                 currentFilePath, projectPath, parseOptions, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            var compilation = projectSnapshot.WithActiveTree(activeTree);
+            var compilation = projectSnapshot.WithActiveTree(activeTree, caretOffset, cancellationToken);
 
             var root = activeTree.GetCompilationUnitRoot();
             return new RoslynCompletionContext(

@@ -46,12 +46,12 @@ namespace CIARE.Utils.Completion
 
                 cancellationToken.ThrowIfCancellationRequested();
                 List<SyntaxTree> syntaxTrees = BuildRoslynCompletionProjectSyntaxTrees(
-                    currentFilePath, projectPath, parseOptions, cancellationToken);
+                    currentFilePath, projectPath, parseOptions, cancellationToken, out bool suggestWinFormsBootstrap);
                 cancellationToken.ThrowIfCancellationRequested();
                 List<MetadataReference> references = BuildCompletionReferences(projectPath).ToList();
                 cancellationToken.ThrowIfCancellationRequested();
                 _roslynCompletionProjectSnapshot = new RoslynCompletionProjectSnapshot(
-                    cacheKey, now, syntaxTrees, references);
+                    cacheKey, now, syntaxTrees, references, suggestWinFormsBootstrap);
                 return _roslynCompletionProjectSnapshot;
             }
         }
@@ -79,8 +79,10 @@ namespace CIARE.Utils.Completion
         }
 
         private List<SyntaxTree> BuildRoslynCompletionProjectSyntaxTrees(string currentFilePath,
-            string projectPath, CSharpParseOptions parseOptions, CancellationToken cancellationToken)
+            string projectPath, CSharpParseOptions parseOptions, CancellationToken cancellationToken,
+            out bool suggestWinFormsBootstrap)
         {
+            suggestWinFormsBootstrap = RealTimeChecker.ProjectGeneratesWinFormsBootstrap(projectPath);
             var syntaxTrees = new List<SyntaxTree>();
             var projectPaths = GetCompletionProjectPaths(projectPath);
             AddRoslynCompletionGlobalUsings(syntaxTrees, projectPaths, parseOptions, cancellationToken);
@@ -104,6 +106,7 @@ namespace CIARE.Utils.Completion
             int sourceFileCount = 0;
             foreach (string sourceFolder in sourceFolders)
             {
+                int firstSourceTree = syntaxTrees.Count;
                 foreach (string filePath in GetWorkspaceCsFiles(sourceFolder))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -111,11 +114,22 @@ namespace CIARE.Utils.Completion
                     if (string.IsNullOrEmpty(normalizedFile) || !seenSourceFiles.Add(normalizedFile))
                         continue;
 
-                    if (++sourceFileCount > RoslynCompletionSourceFileLimit)
-                        return syntaxTrees;
-
                     AddRoslynCompletionSyntaxTree(syntaxTrees, filePath, parseOptions, cancellationToken);
+                    if (++sourceFileCount >= RoslynCompletionSourceFileLimit)
+                        break;
                 }
+
+                if (suggestWinFormsBootstrap && sourceFolder == sourceFolders[0])
+                {
+                    var call = WinFormsBootstrap.FindCall(syntaxTrees.Skip(firstSourceTree), cancellationToken);
+                    if (call != null)
+                    {
+                        syntaxTrees.Add(WinFormsBootstrap.CreateTree(WinFormsBootstrap.NamespaceAt(call), parseOptions, cancellationToken));
+                        suggestWinFormsBootstrap = false;
+                    }
+                }
+                if (sourceFileCount >= RoslynCompletionSourceFileLimit)
+                    break;
             }
 
             return syntaxTrees;
@@ -178,18 +192,20 @@ namespace CIARE.Utils.Completion
             private readonly object compilationLock = new object();
             private CSharpCompilation compilation;
             private SyntaxTree activeTree;
+            private readonly bool suggestWinFormsBootstrap;
 
             public RoslynCompletionProjectSnapshot(string cacheKey, DateTime createdUtc,
-                List<SyntaxTree> syntaxTrees, List<MetadataReference> references)
+                List<SyntaxTree> syntaxTrees, List<MetadataReference> references, bool suggestWinFormsBootstrap)
             {
                 CacheKey = cacheKey;
                 CreatedUtc = createdUtc;
+                this.suggestWinFormsBootstrap = suggestWinFormsBootstrap;
                 compilation = CSharpCompilation.Create("__CiareCompletion", syntaxTrees, references,
                     new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                         allowUnsafe: GlobalVariables.OUnsafeCode));
             }
 
-            public CSharpCompilation WithActiveTree(SyntaxTree tree)
+            public CSharpCompilation WithActiveTree(SyntaxTree tree, int caretOffset, CancellationToken ct)
             {
                 lock (compilationLock)
                 {
@@ -199,6 +215,18 @@ namespace CIARE.Utils.Completion
                         ? compilation.AddSyntaxTrees(tree)
                         : compilation.ReplaceSyntaxTree(activeTree, tree);
                     activeTree = tree;
+                    if (suggestWinFormsBootstrap)
+                    {
+                        // While the first call is incomplete, model the type the SDK would
+                        // generate if the user finished typing Initialize() at the caret.
+                        var root = tree.GetRoot(ct);
+                        var location = WinFormsBootstrap.FindCall(tree, ct) ??
+                            root.FindToken(Math.Clamp(caretOffset - 1, 0, root.FullSpan.End)).Parent;
+                        string ns = WinFormsBootstrap.NamespaceAt(location);
+                        string name = ns.Length == 0 ? "ApplicationConfiguration" : ns + ".ApplicationConfiguration";
+                        if (compilation.GetTypeByMetadataName(name) == null)
+                            return compilation.AddSyntaxTrees(WinFormsBootstrap.CreateTree(ns, (CSharpParseOptions)tree.Options, ct));
+                    }
                     return compilation;
                 }
             }
