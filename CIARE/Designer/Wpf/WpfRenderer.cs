@@ -16,6 +16,7 @@ namespace CIARE.Designer.Wpf;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed class WpfRenderer
 {
+    internal WpfPreviewResources Resources { get; set; } = new();
     internal readonly Dictionary<XElement, FrameworkElement> Views = new();
     internal readonly Dictionary<XElement, System.Drawing.Rectangle> Bounds = new();
     internal int Approximations { get; private set; }
@@ -35,6 +36,7 @@ internal sealed class WpfRenderer
         if (designMode) root.Visibility = Visibility.Visible;
         if (root is Border border && border.Background == null) border.Background = Brushes.White;
         root.Measure(new Size(root.Width, root.Height)); root.Arrange(new Rect(0, 0, root.Width, root.Height)); root.UpdateLayout();
+        if (designMode && selected != null) RevealInAnimatedPanel(root, selected);
         foreach (var pair in Views)
         {
             try
@@ -47,6 +49,28 @@ internal sealed class WpfRenderer
             catch (InvalidOperationException) { } // Unselected tab content is not part of the visual tree.
         }
         return root;
+    }
+
+    private void RevealInAnimatedPanel(FrameworkElement root, XElement selected)
+    {
+        if (!Views.TryGetValue(selected, out var view)) return;
+        foreach (var ancestor in selected.Ancestors())
+        {
+            if (!Views.TryGetValue(ancestor, out var panel) || panel is not Panel || !double.IsFinite(panel.Width) ||
+                !panel.IsAncestorOf(view) || WpfDocument.Name(ancestor) is not { Length: > 0 } name) continue;
+            var bounds = view.TransformToAncestor(panel).TransformBounds(new Rect(view.RenderSize));
+            if (bounds.Right <= panel.ActualWidth + 0.5) continue;
+            // A collapsed slide-out panel may clip the selected child. Use the expanded width
+            // declared in its storyboard for this design selection only.
+            var widths = ancestor.AncestorsAndSelf().SelectMany(scope =>
+                WpfDocument.PropertyElement(scope, "Resources")?.Elements(WpfDocument.Presentation + "Storyboard") ?? Enumerable.Empty<XElement>())
+                .SelectMany(story => story.Elements(WpfDocument.Presentation + "DoubleAnimationUsingKeyFrames"))
+                .Where(a => (string)a.Attribute("Storyboard.TargetName") == name &&
+                    (string)a.Attribute("Storyboard.TargetProperty") is "Width" or "(FrameworkElement.Width)")
+                .SelectMany(a => a.Elements()).Select(frame => WpfDocument.Number(frame, "Value", 0));
+            double width = widths.Where(w => w >= bounds.Right && w <= 4000).DefaultIfEmpty(0).Min();
+            if (width > panel.Width) { panel.Width = width; root.UpdateLayout(); }
+        }
     }
     internal Vector ToLayoutUnits(XElement element, double dx, double dy)
     {
@@ -78,6 +102,11 @@ internal sealed class WpfRenderer
         }
         else view = (FrameworkElement)Activator.CreateInstance(type);
         Views[element] = view;
+        if (view is Control styled && element.Attribute("Style") is { } style)
+        {
+            if (WpfPreviewStyle.Build(Resources.Find(element, style.Value), styled) is { } resolved) styled.Style = resolved;
+            else Approximations++;
+        }
         foreach (var spec in WpfCatalog.Properties(element))
         {
             if (element.Attribute(spec.Name) is not { } attribute) continue;
@@ -177,8 +206,12 @@ internal sealed class WpfRenderer
         if (view is ContentControl c && c.Content == null && !element.HasElements && !string.IsNullOrWhiteSpace(element.Value)) c.Content = element.Value;
         if (view is Image image && image.Source == null)
         {
-            var drawing = new GeometryDrawing(Brushes.WhiteSmoke, new Pen(Brushes.SlateGray, 1), new RectangleGeometry(new Rect(0, 0, 150, 100)));
-            image.Source = new DrawingImage(drawing); if (element.Attribute("Source") != null) Approximations++;
+            image.Source = Resources.Image((string)element.Attribute("Source"));
+            if (image.Source == null)
+            {
+                var drawing = new GeometryDrawing(Brushes.WhiteSmoke, new Pen(Brushes.SlateGray, 1), new RectangleGeometry(new Rect(0, 0, 150, 100)));
+                image.Source = new DrawingImage(drawing); if (element.Attribute("Source") != null) Approximations++;
+            }
         }
         if (view is Control control) control.ApplyTemplate();
         return view;

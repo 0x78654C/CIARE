@@ -150,12 +150,12 @@ namespace CIARE.Utils.Completion
             foreach (var referencePath in GetCompletionCompileReferencePaths(projectPath))
                 AddCompletionReference(references, referencePaths, referenceAssemblyNames, referencePath);
 
-            string trusted = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
-            if (!string.IsNullOrEmpty(trusted))
-            {
-                foreach (var referencePath in trusted.Split(Path.PathSeparator))
-                    AddCompletionReference(references, referencePaths, referenceAssemblyNames, referencePath);
-            }
+            IEnumerable<string> platformPaths = Projects.ProjectFiles.IsProjectFilePath(projectPath)
+                ? RealTimeChecker.GetProjectPlatformReferences(projectPath).Select(reference => reference.Display)
+                : (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)?.Split(Path.PathSeparator)
+                    ?? Array.Empty<string>();
+            foreach (string referencePath in platformPaths)
+                AddCompletionReference(references, referencePaths, referenceAssemblyNames, referencePath);
 
             return references;
         }

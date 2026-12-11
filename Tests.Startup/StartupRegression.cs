@@ -19,6 +19,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Windows.Forms;
+using System.Xml.Linq;
 using Dom = ICSharpCode.SharpDevelop.Dom;
 
 namespace CIARE;
@@ -374,6 +375,20 @@ internal static class StartupRegression
             .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error).Select(d => d.Id).ToArray();
 
         Assert(Errors(startup).Length == 0, "WinForms bootstrap resolves before any build");
+        const string roslynSource = "class Sample { System.Type T => typeof(Microsoft.CodeAnalysis.VisualBasic.VisualBasicCompilation); }";
+        string visualBasic = typeof(Microsoft.CodeAnalysis.VisualBasic.VisualBasicCompilation).Assembly.Location;
+        bool OffersVisualBasic() => Utils.Completion.CompletionReferences.BuildCompletionReferences(project)
+            .Any(reference => string.Equals(reference.Display, visualBasic, StringComparison.OrdinalIgnoreCase));
+        Assert(Errors(roslynSource).Contains("CS0234") && !OffersVisualBasic(),
+            "Project diagnostics and completion exclude CIARE's private Roslyn assemblies");
+        var declared = XDocument.Parse(properties);
+        var roslynPaths = new[] { typeof(Microsoft.CodeAnalysis.Compilation).Assembly.Location, visualBasic };
+        declared.Root.Add(new XElement("ItemGroup", roslynPaths.Select(path =>
+            new XElement("Reference", new XAttribute("Include", path)))));
+        declared.Save(project);
+        Assert(Errors(roslynSource).Length == 0 && OffersVisualBasic(),
+            "Project diagnostics and completion honor explicit Roslyn references");
+        File.WriteAllText(project, properties);
         string prefix = startup.Replace("ApplicationConfiguration.Initialize()", "ApplicationCon");
         string receiver = startup.Replace(".Initialize()", "");
         Assert(Suggests(prefix, "ApplicationCon", 'n', "ApplicationConfiguration"), "Typing the first call suggests the generated type");

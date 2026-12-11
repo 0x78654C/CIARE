@@ -32,6 +32,7 @@ internal static class WpfDesignerRegression
             assert(WpfCatalog.Events(control).Any(e => e.Name == WpfCatalog.DefaultEvent(control)), spec.Kind + " has a valid default event");
         }
         MaterialPreviewChecks(assert);
+        ProjectResourceChecks(main, assert);
         var layout = new WpfSession($"<Window xmlns=\"{WpfDocument.Presentation}\"><Viewbox><Viewbox.Child><UniformGrid Columns=\"2\"/></Viewbox.Child></Viewbox></Window>");
         layout.Add("Expander", layout.Document.Root);
         var expander = layout.Selected;
@@ -196,6 +197,80 @@ internal static class WpfDesignerRegression
             File.WriteAllText(Path.Combine(probeFolder, className + ".xaml.cs"), generated);
         }
     }
+    private static void ProjectResourceChecks(MainForm main, Action<bool, string> assert)
+    {
+        string folder = Path.Combine(GlobalVariables.userProfileDirectory, "WpfResources");
+        string views = Path.Combine(folder, "Views");
+        Directory.CreateDirectory(views);
+        File.WriteAllText(Path.Combine(folder, "Sample.csproj"), "<Project />");
+        using (var dot = new Bitmap(3, 3))
+        {
+            dot.SetPixel(1, 1, Color.Red);
+            dot.Save(Path.Combine(folder, "red dot.png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        File.WriteAllText(Path.Combine(folder, "App.xaml"), $$"""
+            <Application xmlns="{{WpfDocument.Presentation}}" xmlns:x="{{WpfDocument.Xaml}}">
+              <Application.Resources>
+                <Style x:Key="StartButton" TargetType="{x:Type Button}">
+                  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+                    <Border x:Name="ring" CornerRadius="60"><Border.Background><RadialGradientBrush>
+                      <GradientStop Offset="1" Color="#690fc2"/>
+                    </RadialGradientBrush></Border.Background><ContentPresenter/></Border>
+                    <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False">
+                      <Setter TargetName="ring" Property="Opacity" Value="0.25"/>
+                    </Trigger></ControlTemplate.Triggers>
+                  </ControlTemplate></Setter.Value></Setter>
+                </Style>
+                <ResourceDictionary x:Key="OtherResources"/>
+              </Application.Resources>
+            </Application>
+            """);
+        string path = Path.Combine(views, "Example.xaml");
+        string source = $$"""
+            <Window xmlns="{{WpfDocument.Presentation}}" xmlns:x="{{WpfDocument.Xaml}}">
+              <Window.Resources><Storyboard x:Key="Open"><DoubleAnimationUsingKeyFrames
+                Storyboard.TargetName="menu" Storyboard.TargetProperty="(FrameworkElement.Width)">
+                <EasingDoubleKeyFrame Value="199" KeyTime="0:0:0.5"/>
+              </DoubleAnimationUsingKeyFrames></Storyboard></Window.Resources>
+              <Grid x:Name="menu" Width="50" HorizontalAlignment="Left">
+                <Button Name="start" Style="{DynamicResource StartButton}" Content="START" Margin="44,0,0,0" Width="110"/>
+                <Image Name="status" Source="pack://siteoforigin:,,,/red%20dot.png" Width="22" Height="22"/>
+              </Grid>
+            </Window>
+            """;
+        File.WriteAllText(path, source);
+        var originalPage = main.EditorTabControl.SelectedTab;
+        TabControllerManage.AddNewTab(main.EditorTabControl);
+        main.ExplorerTreeFeature.LoadFileExplorerFolder(folder);
+        main.ExplorerTreeFeature.OpenFileFromExplorer(path);
+        var page = main.EditorTabControl.SelectedTab;
+        var designer = main.WpfDesignerFeature.Get(page).Designer;
+        var session = designer.Session;
+        var renderer = designer.Canvas.Renderer;
+        XElement Named(string name) => session.Document.Elements.Single(e => WpfDocument.Name(e) == name);
+        var start = Named("start");
+        var menu = Named("menu");
+        var button = (System.Windows.Controls.Button)renderer.Views[start];
+        var border = (System.Windows.Controls.Border)button.Template.FindName("ring", button);
+        assert(border?.CornerRadius.TopLeft == 60 && border.Background is System.Windows.Media.RadialGradientBrush brush &&
+            brush.GradientStops.Single().Color.ToString() == "#FF690FC2", "The designer renders the application button template from a nested view");
+        var status = (System.Windows.Controls.Image)renderer.Views[Named("status")];
+        assert(status.Source is System.Windows.Media.Imaging.BitmapSource { PixelWidth: 3 }, "A site-of-origin image resolves against the project directory");
+        assert(renderer.Views[menu].ActualWidth == 50, "Opening the design preserves the collapsed menu width");
+        session.Select(start);
+        assert(renderer.Views[menu].ActualWidth == 199 && session.Document.Serialize() == source, "Selecting a clipped button reveals the declared expanded menu without editing XAML");
+        var preview = new WpfRenderer { Resources = renderer.Resources };
+        preview.Build(session.Document, start, designMode: false);
+        button = (System.Windows.Controls.Button)preview.Views[start];
+        button.IsEnabled = false;
+        border = (System.Windows.Controls.Border)button.Template.FindName("ring", button);
+        assert(preview.Views[menu].ActualWidth == 50 && border.Opacity == 0.25, "Interactive preview uses the saved layout and the button's template trigger");
+        assert(renderer.Resources.Image("../red%20dot.png") != null && renderer.Resources.Image("pack://application:,,,/red%20dot.png") != null &&
+            renderer.Resources.Image("https://example.invalid/red.png") == null, "Image paths resolve locally for relative and application-pack references");
+        main.EditorTabControl.SelectedTab = originalPage;
+        main.EditorTabControl.TabPages.Remove(page); page.Dispose();
+    }
+
     private static void MaterialPreviewChecks(Action<bool, string> assert)
     {
         var source = $"""

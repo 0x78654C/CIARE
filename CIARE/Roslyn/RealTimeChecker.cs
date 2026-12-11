@@ -50,6 +50,10 @@ namespace CIARE.Roslyn
         // Cached platform references (never change at runtime).
         private static ImmutableArray<MetadataReference> _platformRefs;
         private static readonly object _refLock = new object();
+        private static readonly Lazy<ImmutableArray<MetadataReference>> CoreFrameworkRefs =
+            new(() => LoadFrameworkReferences(typeof(object).Assembly));
+        private static readonly Lazy<ImmutableArray<MetadataReference>> DesktopFrameworkRefs =
+            new(() => LoadFrameworkReferences(typeof(Form).Assembly));
 
         // Snapshot of custom refs used for the last build, so we only rebuild when they change.
         private static List<string> _lastCustomRefSnapshot;
@@ -1029,8 +1033,6 @@ namespace CIARE.Roslyn
         {
             lock (_refLock)
             {
-                EnsurePlatformReferences();
-
                 // Rebuild custom references only when the list actually changes.
                 var currentCustom = ResolveCustomReferencePaths(!hasProjectContext);
                 if (_lastCustomRefSnapshot == null || !_lastCustomRefSnapshot.SequenceEqual(currentCustom))
@@ -1103,7 +1105,9 @@ namespace CIARE.Roslyn
                 var sourceAssemblyNames = ResolveActiveProjectAssemblyNames(workspaceFolder, currentFilePath,
                     hasProjectContext);
 
-                var platformRefs = ResolvePlatformReferences(workspaceFolder, currentFilePath, hasProjectContext);
+                var platformRefs = hasProjectContext
+                    ? GetProjectPlatformReferences(FindNearestProjectFile(currentFilePath, workspaceFolder))
+                    : BuildPlatformReferences();
                 AddReferences(references, referencePaths, assemblyIndexes, sourceAssemblyNames, platformRefs, false);
                 if (hasProjectContext)
                     AddReferences(references, referencePaths, assemblyIndexes, sourceAssemblyNames,
@@ -1122,10 +1126,12 @@ namespace CIARE.Roslyn
                 }
                 AddReferences(references, referencePaths, assemblyIndexes, sourceAssemblyNames, _customRefs, true);
                 if (hasProjectContext)
-                    AddReferences(references, referencePaths, assemblyIndexes, sourceAssemblyNames, _nuGetRefs, true);
-                if (hasProjectContext)
+                {
                     AddReferences(references, referencePaths, assemblyIndexes, sourceAssemblyNames,
-                        _assemblyRefs, true);
+                        _nuGetRefs, true, allowFrameworkUpgrade: true);
+                    AddReferences(references, referencePaths, assemblyIndexes, sourceAssemblyNames,
+                        _assemblyRefs, true, allowFrameworkUpgrade: true);
+                }
                 return references;
             }
         }
@@ -1177,20 +1183,31 @@ namespace CIARE.Roslyn
             _platformRefs = references.ToImmutableArray();
         }
 
-        private static IEnumerable<MetadataReference> ResolvePlatformReferences(string workspaceFolder,
-            string currentFilePath, bool hasProjectContext)
+        private static ImmutableArray<MetadataReference> LoadFrameworkReferences(Assembly frameworkAssembly)
         {
-            if (!hasProjectContext || ProjectContextUsesWindowsDesktop(workspaceFolder, currentFilePath))
-                return _platformRefs;
+            // The host's trusted assembly list also contains CIARE's private NuGet dependencies
+            // and can point to app-local copies of assemblies provided by the shared framework.
+            string directory = Path.GetDirectoryName(frameworkAssembly.Location);
+            if (string.IsNullOrEmpty(directory))
+                return ImmutableArray<MetadataReference>.Empty;
 
-            return _platformRefs
-                .Where(reference => !IsWindowsDesktopReferencePath(GetReferenceFilePath(reference)))
-                .ToList();
+            return Directory.EnumerateFiles(directory, "*.dll")
+                .Where(Reference.CustomRef.IsManaged)
+                .Select(path => (MetadataReference)SharedMetadataReferences.Get(path))
+                .ToImmutableArray();
         }
 
-        private static bool ProjectContextUsesWindowsDesktop(string workspaceFolder, string currentFilePath)
+        internal static IEnumerable<MetadataReference> GetProjectPlatformReferences(string projectFile)
         {
-            string projectFile = FindNearestProjectFile(currentFilePath, workspaceFolder);
+            if (ProjectUsesWindowsDesktop(projectFile))
+                return DesktopFrameworkRefs.Value.Concat(CoreFrameworkRefs.Value);
+
+            return CoreFrameworkRefs.Value
+                .Where(reference => !IsWindowsDesktopReferencePath(GetReferenceFilePath(reference)));
+        }
+
+        private static bool ProjectUsesWindowsDesktop(string projectFile)
+        {
             if (string.IsNullOrWhiteSpace(projectFile) || !File.Exists(projectFile))
                 return false;
 
@@ -1386,7 +1403,7 @@ namespace CIARE.Roslyn
 
         private static void AddReferences(List<MetadataReference> references, HashSet<string> referencePaths,
             Dictionary<string, int> assemblyIndexes, HashSet<string> sourceAssemblyNames,
-            IEnumerable<MetadataReference> newReferences, bool replaceExisting)
+            IEnumerable<MetadataReference> newReferences, bool replaceExisting, bool allowFrameworkUpgrade = false)
         {
             foreach (var reference in newReferences)
             {
@@ -1401,9 +1418,9 @@ namespace CIARE.Roslyn
                 if (!string.IsNullOrEmpty(assemblyName) &&
                     assemblyIndexes.TryGetValue(assemblyName, out int existingIndex))
                 {
-                    if (replaceExisting && CanReplaceReference(GetReferenceFilePath(references[existingIndex]), filePath))
+                    string existingPath = GetReferenceFilePath(references[existingIndex]);
+                    if (replaceExisting && CanReplaceReference(existingPath, filePath, allowFrameworkUpgrade))
                     {
-                        string existingPath = GetReferenceFilePath(references[existingIndex]);
                         if (!string.IsNullOrEmpty(existingPath))
                             referencePaths.Remove(existingPath);
 
@@ -1423,12 +1440,25 @@ namespace CIARE.Roslyn
             }
         }
 
-        private static bool CanReplaceReference(string existingPath, string newPath)
+        private static bool CanReplaceReference(string existingPath, string newPath, bool allowFrameworkUpgrade)
         {
             if (string.IsNullOrEmpty(existingPath) || string.IsNullOrEmpty(newPath))
                 return false;
 
-            return !IsSharedFrameworkReference(existingPath);
+            if (!IsSharedFrameworkReference(existingPath))
+                return true;
+
+            if (!allowFrameworkUpgrade)
+                return false;
+
+            try
+            {
+                return AssemblyName.GetAssemblyName(newPath).Version > AssemblyName.GetAssemblyName(existingPath).Version;
+            }
+            catch (Exception ex) when (ex is IOException or BadImageFormatException or UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
 
         private static bool IsSharedFrameworkReference(string path)

@@ -23,9 +23,9 @@ internal sealed class WpfCanvas : Control
     internal Color Accent = Color.DodgerBlue;
     internal event Action<Exception> OperationFailed;
     internal event EventHandler DefaultEventRequested, ToolPlaced;
-    internal WpfCanvas(WpfSession session)
+    internal WpfCanvas(WpfSession session, WpfPreviewResources resources)
     {
-        _session = session; AllowDrop = true; TabStop = true;
+        _session = session; Renderer.Resources = resources; AllowDrop = true; TabStop = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
         session.Changed += Refresh; session.SelectionChanged += Refresh; RefreshDesign();
     }

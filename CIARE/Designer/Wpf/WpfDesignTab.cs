@@ -43,7 +43,7 @@ internal sealed class WpfDesignTab : IDisposable
             if (Designer == null)
             {
                 string project = Utils.Projects.ProjectContext.FindProjectFileForPath(XamlPath, _main.ExplorerTreeFeature._fileExplorerRootPath);
-                Designer = new WpfDesignerControl(_main, SourceEditor.Text, WpfCatalog.ProjectReferencesMaterial(project)) { Host = this };
+                Designer = new WpfDesignerControl(_main, SourceEditor.Text, XamlPath, project) { Host = this };
                 Designer.Session.Changed += DesignChanged; Page.Controls.Add(Designer); Page.Controls.SetChildIndex(Designer, 1);
             }
             else if (Designer.Session.Document.Serialize() != SourceEditor.Text) Designer.Session.Reset(SourceEditor.Text);
@@ -174,6 +174,12 @@ internal sealed class WpfDesignTab : IDisposable
     internal void UpdatePath(string path)
     {
         XamlPath = path; _codePath = path + ".cs";
+        if (Designer != null)
+        {
+            string project = Utils.Projects.ProjectContext.FindProjectFileForPath(path, _main.ExplorerTreeFeature._fileExplorerRootPath);
+            Designer.Canvas.Renderer.Resources = new WpfPreviewResources(path, project);
+            Designer.Canvas.RefreshDesign();
+        }
         if (XamlPage != null) XamlPage.ToolTipText = path;
         RefreshCaption();
     }

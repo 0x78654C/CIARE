@@ -29,9 +29,10 @@ internal sealed class WpfDesignerControl : UserControl
     private bool _materialToolsVisible;
     private readonly bool _projectReferencesMaterial;
     internal WpfDesignTab Host;
-    internal WpfDesignerControl(MainForm main, string source, bool projectReferencesMaterial)
+    internal WpfDesignerControl(MainForm main, string source, string xamlPath, string project)
     {
-        _main = main; _projectReferencesMaterial = projectReferencesMaterial; Session = new WpfSession(source); Canvas = new WpfCanvas(Session);
+        _main = main; _projectReferencesMaterial = WpfCatalog.ProjectReferencesMaterial(project); Session = new WpfSession(source);
+        Canvas = new WpfCanvas(Session, new WpfPreviewResources(xamlPath, project));
         Dock = DockStyle.Fill; Size = new Size(1200, 700); Font = new Font("Segoe UI", 9); Name = "WpfDesignerControl";
         var workspace = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1200, 700), SplitterDistance = 180, Panel1MinSize = 110, Panel2MinSize = 350, FixedPanel = FixedPanel.Panel1 };
         var inspector = new SplitContainer { Dock = DockStyle.Fill, Size = new Size(1000, 700), SplitterDistance = 730, Panel1MinSize = 100, Panel2MinSize = 220, FixedPanel = FixedPanel.Panel2 };
@@ -136,7 +137,8 @@ internal sealed class WpfDesignerControl : UserControl
     {
         using var preview = new Form { Text = "WPF Preview", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(820, 500) };
         using var host = new System.Windows.Forms.Integration.ElementHost { Dock = DockStyle.Fill };
-        host.Child = new WpfRenderer().Build(Session.Document, designMode: false); preview.Controls.Add(host); preview.ShowDialog(this); host.Child = null;
+        var renderer = new WpfRenderer { Resources = Canvas.Renderer.Resources };
+        host.Child = renderer.Build(Session.Document, designMode: false); preview.Controls.Add(host); preview.ShowDialog(this); host.Child = null;
     }
     internal void ApplyTheme()
     {
